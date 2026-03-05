@@ -1,33 +1,16 @@
 import { exec } from "child_process";
 import { promisify } from "util";
-import fs from "fs";
-import path from "path";
-import os from "os";
 
 const execAsync = promisify(exec);
 
-// ── yt-dlp setup ──────────────────────────────────────────────
 const YTDLP = process.platform === "win32"
   ? "C:\\Users\\mk107\\AppData\\Roaming\\Python\\Python311\\Scripts\\yt-dlp.exe"
   : "yt-dlp";
 
-// Write cookies from env var to temp file
-const COOKIES_PATH = path.join(os.tmpdir(), "yt-cookies.txt");
-if (process.env.YT_COOKIES) {
-  const decoded = Buffer.from(process.env.YT_COOKIES, "base64").toString("utf8");
-  fs.writeFileSync(COOKIES_PATH, decoded);
-}
-const COOKIES = process.env.YT_COOKIES ? `--cookies "${COOKIES_PATH}"` : "";
-if (process.env.YT_COOKIES) {
-  const decoded = Buffer.from(process.env.YT_COOKIES, "base64").toString("utf8");
-  fs.writeFileSync(COOKIES_PATH, decoded);
-  console.log("Cookies written, length:", decoded.length, "first line:", decoded.split("\n")[0]);
-}
-// Simple in-memory cache { videoId: { url, expires } }
 const streamCache = new Map();
 
 const ytdlp = async (args) => {
-  const { stdout } = await execAsync(`"${YTDLP}" ${COOKIES} ${args}`, { timeout: 60000 });
+  const { stdout } = await execAsync(`"${YTDLP}" ${args}`, { timeout: 60000 });
   return stdout.trim();
 };
 
