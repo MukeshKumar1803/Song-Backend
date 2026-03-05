@@ -73,9 +73,7 @@ export const getStreamUrl = async (req, res) => {
     const cached = streamCache.get(videoId);
     if (cached && cached.expires > Date.now()) return res.json({ stream_url: cached.url, cached: true });
 
-    const streamUrl = await ytdlp(`-f "bestaudio/best" --no-check-formats --get-url --no-warnings "https://www.youtube.com/watch?v=${videoId}"`);    // Cache for 5 hours
-    streamCache.set(videoId, { url: streamUrl, expires: Date.now() + 5 * 60 * 60 * 1000 });
-    res.json({ stream_url: streamUrl, cached: false });
+const streamUrl = await ytdlp(`--get-url --no-warnings --extractor-args "youtube:player_client=tv_embedded" "https://www.youtube.com/watch?v=${videoId}"`);    res.json({ stream_url: streamUrl, cached: false });
   } catch (err) {
     console.error("Stream error:", err);
     res.status(500).json({ error: "Could not get stream, please try again" });
