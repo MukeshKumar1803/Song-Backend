@@ -6,11 +6,15 @@ const execAsync = promisify(exec);
 const YTDLP = process.platform === "win32"
   ? "C:\\Users\\mk107\\AppData\\Roaming\\Python\\Python311\\Scripts\\yt-dlp.exe"
   : "yt-dlp";
+const COOKIES_PATH = process.platform === "win32"
+  ? "C:\\Users\\mk107\\Documents\\Song\\backend\\cookies.txt"
+  : "/etc/secrets/cookies.txt";
 
+const COOKIES = `--cookies "${COOKIES_PATH}"`;
 const streamCache = new Map();
 
 const ytdlp = async (args) => {
-  const { stdout } = await execAsync(`"${YTDLP}" ${args}`, { timeout: 60000 });
+  const { stdout } = await execAsync(`"${YTDLP}" ${COOKIES} ${args}`, { timeout: 60000 });
   return stdout.trim();
 };
 
