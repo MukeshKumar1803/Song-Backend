@@ -18,5 +18,18 @@ router.get("/search", searchSongs);           // GET /api/music/search?q=song+na
 router.get("/stream/:videoId", getStreamUrl); // GET /api/music/stream/dQw4w9WgXcQ
 router.get("/details/:videoId", getSongDetails); // GET /api/music/details/dQw4w9WgXcQ
 router.get("/related/:videoId", getRelatedSongs); // GET /api/music/related/dQw4w9WgXcQ
-
+router.get("/formats/:videoId", requireAuth, async (req, res) => {
+  const { videoId } = req.params;
+  const { exec } = await import("child_process");
+  const { promisify } = await import("util");
+  const execAsync = promisify(exec);
+  const YTDLP = "yt-dlp";
+  const COOKIES_PATH = "/tmp/yt-cookies.txt";
+  try {
+    const { stdout } = await execAsync(`"${YTDLP}" --cookies "${COOKIES_PATH}" --list-formats "https://www.youtube.com/watch?v=${videoId}"`, { timeout: 30000 });
+    res.json({ formats: stdout });
+  } catch (err) {
+    res.json({ error: err.stderr });
+  }
+});
 export default router;
