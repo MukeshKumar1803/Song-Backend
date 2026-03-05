@@ -68,8 +68,7 @@ export const getStreamUrl = async (req, res) => {
     const cached = streamCache.get(videoId);
     if (cached && cached.expires > Date.now()) return res.json({ stream_url: cached.url, cached: true });
 
-    const streamUrl = await ytdlp(`-f bestaudio --get-url --no-warnings "https://www.youtube.com/watch?v=${videoId}"`);
-    if (!streamUrl) return res.status(404).json({ error: "Stream not found" });
+    const streamUrl = await ytdlp(`-f "bestaudio/best" --get-url --no-warnings "https://www.youtube.com/watch?v=${videoId}"`);    if (!streamUrl) return res.status(404).json({ error: "Stream not found" });
 
     // Cache for 5 hours
     streamCache.set(videoId, { url: streamUrl, expires: Date.now() + 5 * 60 * 60 * 1000 });
