@@ -14,7 +14,8 @@ const YTDLP = process.platform === "win32"
 // Write cookies from env var to temp file
 const COOKIES_PATH = path.join(os.tmpdir(), "yt-cookies.txt");
 if (process.env.YT_COOKIES) {
-  fs.writeFileSync(COOKIES_PATH, process.env.YT_COOKIES);
+  const decoded = Buffer.from(process.env.YT_COOKIES, "base64").toString("utf8");
+  fs.writeFileSync(COOKIES_PATH, decoded);
 }
 const COOKIES = process.env.YT_COOKIES ? `--cookies "${COOKIES_PATH}"` : "";
 
@@ -68,8 +69,7 @@ export const getStreamUrl = async (req, res) => {
     const cached = streamCache.get(videoId);
     if (cached && cached.expires > Date.now()) return res.json({ stream_url: cached.url, cached: true });
 
-    const streamUrl = await ytdlp(`--get-url --no-warnings "https://www.youtube.com/watch?v=${videoId}"`);
-    // Cache for 5 hours
+    const streamUrl = await ytdlp(`-f "bestaudio/best" --no-check-formats --get-url --no-warnings "https://www.youtube.com/watch?v=${videoId}"`);    // Cache for 5 hours
     streamCache.set(videoId, { url: streamUrl, expires: Date.now() + 5 * 60 * 60 * 1000 });
     res.json({ stream_url: streamUrl, cached: false });
   } catch (err) {
