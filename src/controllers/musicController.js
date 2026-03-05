@@ -7,7 +7,9 @@ const execAsync = promisify(exec);
 const streamCache = new Map();
 
 // ── Helper: run yt-dlp ────────────────────────────────────────
-const YTDLP = "C:\\Users\\mk107\\AppData\\Roaming\\Python\\Python311\\Scripts\\yt-dlp.exe";
+const YTDLP = process.platform === "win32"
+  ? "C:\\Users\\mk107\\AppData\\Roaming\\Python\\Python311\\Scripts\\yt-dlp.exe"
+  : "yt-dlp";
 
 const ytdlp = async (args) => {
   const { stdout } = await execAsync(`"${YTDLP}" ${args}`, { timeout: 30000 });
