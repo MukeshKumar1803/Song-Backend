@@ -26,8 +26,7 @@ router.get("/formats/:videoId", requireAuth, async (req, res) => {
   const YTDLP = "yt-dlp";
   const COOKIES_PATH = "/tmp/yt-cookies.txt";
   try {
-    const { stdout } = await execAsync(`"${YTDLP}" --cookies "${COOKIES_PATH}" --list-formats "https://www.youtube.com/watch?v=${videoId}"`, { timeout: 30000 });
-    res.json({ formats: stdout });
+    const { stdout } = await execAsync(`"${YTDLP}" --cookies "${COOKIES_PATH}" --list-formats --extractor-args "youtube:player_client=android" "https://www.youtube.com/watch?v=${videoId}"`, { timeout: 30000 });    res.json({ formats: stdout });
   } catch (err) {
     res.json({ error: err.stderr });
   }
