@@ -18,7 +18,11 @@ if (process.env.YT_COOKIES) {
   fs.writeFileSync(COOKIES_PATH, decoded);
 }
 const COOKIES = process.env.YT_COOKIES ? `--cookies "${COOKIES_PATH}"` : "";
-
+if (process.env.YT_COOKIES) {
+  const decoded = Buffer.from(process.env.YT_COOKIES, "base64").toString("utf8");
+  fs.writeFileSync(COOKIES_PATH, decoded);
+  console.log("Cookies written, length:", decoded.length, "first line:", decoded.split("\n")[0]);
+}
 // Simple in-memory cache { videoId: { url, expires } }
 const streamCache = new Map();
 
