@@ -74,7 +74,7 @@ export const getStreamUrl = async (req, res) => {
     const cached = streamCache.get(videoId);
     if (cached && cached.expires > Date.now()) return res.json({ stream_url: cached.url, cached: true });
 
-    const streamUrl = await ytdlp(`--get-url --no-warnings --extractor-args "youtube:player_client=ios" "https://www.youtube.com/watch?v=${videoId}"`);
+    const streamUrl = await ytdlp(`--get-url --no-warnings --no-check-formats "https://www.youtube.com/watch?v=${videoId}"`);
 
     if (!streamUrl) return res.status(404).json({ error: "Stream not found" });
 
