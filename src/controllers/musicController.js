@@ -1,18 +1,31 @@
+import { exec } from "child_process";
+import { promisify } from "util";
 import fs from "fs";
 import path from "path";
 import os from "os";
 
+const execAsync = promisify(exec);
+
+// ── yt-dlp setup ──────────────────────────────────────────────
+const YTDLP = process.platform === "win32"
+  ? "C:\\Users\\mk107\\AppData\\Roaming\\Python\\Python311\\Scripts\\yt-dlp.exe"
+  : "yt-dlp";
+
+// Copy cookies from read-only /etc/secrets to writable /tmp
 const SECRET_COOKIES = process.platform === "win32"
   ? "C:\\Users\\mk107\\Documents\\Song\\backend\\cookies.txt"
   : "/etc/secrets/cookies.txt";
 
-// Copy to writable /tmp location
 const COOKIES_PATH = path.join(os.tmpdir(), "yt-cookies.txt");
 if (fs.existsSync(SECRET_COOKIES)) {
   fs.copyFileSync(SECRET_COOKIES, COOKIES_PATH);
+  console.log("Cookies copied to:", COOKIES_PATH);
 }
 
-const COOKIES = `--cookies "${COOKIES_PATH}"`;
+const COOKIES = fs.existsSync(COOKIES_PATH) ? `--cookies "${COOKIES_PATH}"` : "";
+
+// Simple in-memory cache
+const streamCache = new Map();
 
 const ytdlp = async (args) => {
   const { stdout } = await execAsync(`"${YTDLP}" ${COOKIES} ${args}`, { timeout: 60000 });
@@ -61,11 +74,12 @@ export const getStreamUrl = async (req, res) => {
     const cached = streamCache.get(videoId);
     if (cached && cached.expires > Date.now()) return res.json({ stream_url: cached.url, cached: true });
 
-const streamUrl = await ytdlp(`-f "bestaudio/best" --get-url --no-warnings "https://www.youtube.com/watch?v=${videoId}"`);
-if (!streamUrl) return res.status(404).json({ error: "Stream not found" });
+    const streamUrl = await ytdlp(`-f "bestaudio/best" --get-url --no-warnings --extractor-args "youtube:player_client=ios" "https://www.youtube.com/watch?v=${videoId}"`);
 
-streamCache.set(videoId, { url: streamUrl, expires: Date.now() + 5 * 60 * 60 * 1000 });
-res.json({ stream_url: streamUrl, cached: false });
+    if (!streamUrl) return res.status(404).json({ error: "Stream not found" });
+
+    streamCache.set(videoId, { url: streamUrl, expires: Date.now() + 5 * 60 * 60 * 1000 });
+    res.json({ stream_url: streamUrl, cached: false });
   } catch (err) {
     console.error("Stream error:", err);
     res.status(500).json({ error: "Could not get stream, please try again" });
