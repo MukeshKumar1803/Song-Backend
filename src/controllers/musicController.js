@@ -84,7 +84,7 @@ export const getStreamUrl = async (req, res) => {
     const cached = streamCache.get(videoId);
     if (cached && cached.expires > Date.now()) return res.json({ stream_url: cached.url, cached: true });
 
-    const JS_RUNTIME = NODE_PATH ? `--js-runtimes "${NODE_PATH}"` : "";
+    const JS_RUNTIME = NODE_PATH ? `--js-runtimes "node:${NODE_PATH}"` : "";
 
 const streamUrl = await ytdlp(`${JS_RUNTIME} --get-url --no-warnings --no-check-formats "https://www.youtube.com/watch?v=${videoId}"`);
 
