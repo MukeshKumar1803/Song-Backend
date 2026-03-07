@@ -1,9 +1,8 @@
-import { exec, execSync } from "child_process";
+import { exec } from "child_process";
 import { promisify } from "util";
 import fs from "fs";
 import path from "path";
 import os from "os";
-import fetch from "node-fetch";
 
 const execAsync = promisify(exec);
 
@@ -12,7 +11,6 @@ const YTDLP = process.platform === "win32"
   ? "C:\\Users\\mk107\\AppData\\Roaming\\Python\\Python311\\Scripts\\yt-dlp.exe"
   : "yt-dlp";
 
-// Copy cookies from read-only /etc/secrets to writable /tmp
 const SECRET_COOKIES = process.platform === "win32"
   ? "C:\\Users\\mk107\\Documents\\Song\\backend\\cookies.txt"
   : "/etc/secrets/cookies.txt";
@@ -25,21 +23,8 @@ if (fs.existsSync(SECRET_COOKIES)) {
 
 const COOKIES = fs.existsSync(COOKIES_PATH) ? `--cookies "${COOKIES_PATH}"` : "";
 
-// Proxy only for streaming (to bypass YouTube IP block)
-const PROXY = process.env.PROXY_URL ? `--proxy "${process.env.PROXY_URL}"` : "";
-
-// Simple in-memory cache
-const streamCache = new Map();
-
-// yt-dlp without proxy (for search/metadata - works fine on Render)
 const ytdlp = async (args) => {
   const { stdout } = await execAsync(`"${YTDLP}" ${COOKIES} ${args}`, { timeout: 60000 });
-  return stdout.trim();
-};
-
-// yt-dlp with proxy (for streaming only)
-const ytdlpStream = async (args) => {
-  const { stdout } = await execAsync(`"${YTDLP}" ${COOKIES} ${PROXY} ${args}`, { timeout: 60000 });
   return stdout.trim();
 };
 
@@ -72,34 +57,6 @@ export const searchSongs = async (req, res) => {
   } catch (err) {
     console.error("Search error:", err);
     res.status(500).json({ error: "Search failed, please try again" });
-  }
-};
-
-// ── Get Stream URL ────────────────────────────────────────────
-export const getStreamUrl = async (req, res) => {
-  try {
-    const { videoId } = req.params;
-    if (!videoId || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) return res.status(400).json({ error: "Invalid video ID" });
-
-    const cached = streamCache.get(videoId);
-    if (cached && cached.expires > Date.now()) return res.json({ stream_url: cached.url, cached: true });
-
-    // Follow redirect to get final googlevideo.com URL
-    const proxyUrl = `https://yewtu.be/latest_version?id=${videoId}&itag=140&local=true`;
-    const response = await fetch(proxyUrl, {
-      redirect: "follow",
-      headers: { "User-Agent": "Mozilla/5.0" },
-      signal: AbortSignal.timeout(15000),
-    });
-
-    const streamUrl = response.url;
-    if (!streamUrl || !streamUrl.includes("googlevideo")) return res.status(404).json({ error: "Stream not found" });
-
-    streamCache.set(videoId, { url: streamUrl, expires: Date.now() + 1 * 60 * 60 * 1000 });
-    res.json({ stream_url: streamUrl, cached: false });
-  } catch (err) {
-    console.error("Stream error:", err);
-    res.status(500).json({ error: "Could not get stream, please try again" });
   }
 };
 
