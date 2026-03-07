@@ -2,9 +2,9 @@ import fetch from "node-fetch";
 
 // Invidious API instances (fallbacks if one is down)
 const INSTANCES = [
-  "https://inv.nadeko.net",
   "https://yewtu.be",
   "https://invidious.nerdvpn.de",
+  "https://invidious.privacyredirect.com",
 ];
 
 const streamCache = new Map();
@@ -14,8 +14,11 @@ const invidiousFetch = async (path) => {
   for (const instance of INSTANCES) {
     try {
       const res = await fetch(`${instance}${path}`, {
-        headers: { "User-Agent": "Mozilla/5.0" },
-        signal: AbortSignal.timeout(15000),
+        headers: { 
+          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+          "Accept": "application/json",
+        },
+        signal: AbortSignal.timeout(20000),
       });
       if (res.ok) return await res.json();
     } catch (e) {
