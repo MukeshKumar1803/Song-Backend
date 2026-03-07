@@ -23,12 +23,13 @@ if (fs.existsSync(SECRET_COOKIES)) {
 }
 
 const COOKIES = fs.existsSync(COOKIES_PATH) ? `--cookies "${COOKIES_PATH}"` : "";
+const PROXY = process.env.PROXY_URL ? `--proxy "${process.env.PROXY_URL}"` : "";
 
 // Simple in-memory cache
 const streamCache = new Map();
 
 const ytdlp = async (args) => {
-  const { stdout } = await execAsync(`"${YTDLP}" ${COOKIES} ${args}`, { timeout: 60000 });
+  const { stdout } = await execAsync(`"${YTDLP}" ${COOKIES} ${PROXY} ${args}`, { timeout: 60000 });
   return stdout.trim();
 };
 
