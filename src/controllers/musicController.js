@@ -73,6 +73,13 @@ export const searchSongs = async (req, res) => {
     res.status(500).json({ error: "Search failed, please try again" });
   }
 };
+// TEMP DEBUG
+try {
+  const { stdout: fmts } = await execAsync(`"${YTDLP}" ${COOKIES} ${PROXY} --list-formats "https://www.youtube.com/watch?v=${videoId}"`, { timeout: 60000 });
+  console.log("FORMATS:", fmts);
+} catch(e) {
+  console.log("FORMATS ERROR:", e.stderr);
+}
 
 // ── Get Stream URL ────────────────────────────────────────────
 export const getStreamUrl = async (req, res) => {
