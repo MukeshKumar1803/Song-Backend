@@ -37,7 +37,7 @@ export const searchSongs = async (req, res) => {
     const safeQuery = q.replace(/[^a-zA-Z0-9\s\-_.,!?']/g, "").trim();
     if (!safeQuery) return res.status(400).json({ error: "Invalid search query" });
 
-    const raw = await ytdlp(`"ytsearch10:${safeQuery}" --dump-json --flat-playlist --no-warnings`);
+    const raw = await ytdlp(`"ytsearch10:${safeQuery}" --dump-json --flat-playlist --no-warnings --no-check-certificates --extractor-args "youtube:skip=dash"`);
 
     const results = raw.split("\n").filter(Boolean).map((line) => {
       try {
