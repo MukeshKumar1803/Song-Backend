@@ -1,45 +1,28 @@
-import { exec,execSync } from "child_process";
-import { promisify } from "util";
-import fs from "fs";
-import path from "path";
-import os from "os";
+import fetch from "node-fetch";
 
-const execAsync = promisify(exec);
+// Piped API instances (fallbacks if one is down)
+const PIPED_INSTANCES = [
+  "https://pipedapi.kavin.rocks",
+  "https://piped-api.garudalinux.org",
+  "https://api.piped.projectsegfau.lt",
+];
 
-let NODE_PATH = "";
-try {
-  NODE_PATH = execSync("which node").toString().trim();
-  console.log("Node path:", NODE_PATH);
-} catch(e) {
-  console.log("Node not found:", e.message);
-}
-
-
-// ── yt-dlp setup ──────────────────────────────────────────────
-const YTDLP = process.platform === "win32"
-  ? "C:\\Users\\mk107\\AppData\\Roaming\\Python\\Python311\\Scripts\\yt-dlp.exe"
-  : "yt-dlp";
-
-// Copy cookies from read-only /etc/secrets to writable /tmp
-const SECRET_COOKIES = process.platform === "win32"
-  ? "C:\\Users\\mk107\\Documents\\Song\\backend\\cookies.txt"
-  : "/etc/secrets/cookies.txt";
-
-const COOKIES_PATH = path.join(os.tmpdir(), "yt-cookies.txt");
-if (fs.existsSync(SECRET_COOKIES)) {
-  fs.copyFileSync(SECRET_COOKIES, COOKIES_PATH);
-  console.log("Cookies copied to:", COOKIES_PATH);
-}
-
-const COOKIES = fs.existsSync(COOKIES_PATH) ? `--cookies "${COOKIES_PATH}"` : "";
-const PROXY = process.env.PROXY_URL ? `--proxy "${process.env.PROXY_URL}"` : "";
-
-// Simple in-memory cache
 const streamCache = new Map();
 
-const ytdlp = async (args) => {
-  const { stdout } = await execAsync(`"${YTDLP}" ${COOKIES} ${PROXY} ${args}`, { timeout: 60000 });
-  return stdout.trim();
+// Try multiple Piped instances until one works
+const pipedFetch = async (path) => {
+  for (const instance of PIPED_INSTANCES) {
+    try {
+      const res = await fetch(`${instance}${path}`, {
+        headers: { "User-Agent": "Mozilla/5.0" },
+        signal: AbortSignal.timeout(15000),
+      });
+      if (res.ok) return await res.json();
+    } catch (e) {
+      console.warn(`Piped instance ${instance} failed:`, e.message);
+    }
+  }
+  throw new Error("All Piped instances failed");
 };
 
 // ── Search Songs ──────────────────────────────────────────────
@@ -48,24 +31,17 @@ export const searchSongs = async (req, res) => {
     const { q } = req.query;
     if (!q || q.trim().length === 0) return res.status(400).json({ error: "Search query is required" });
 
-    const safeQuery = q.replace(/[^a-zA-Z0-9\s\-_.,!?']/g, "").trim();
-    if (!safeQuery) return res.status(400).json({ error: "Invalid search query" });
+    const safeQuery = encodeURIComponent(q.trim());
+    const data = await pipedFetch(`/search?q=${safeQuery}&filter=music_songs`);
 
-    const raw = await ytdlp(`"ytsearch10:${safeQuery}" --dump-json --flat-playlist --no-warnings`);
-
-    const results = raw.split("\n").filter(Boolean).map((line) => {
-      try {
-        const item = JSON.parse(line);
-        return {
-          id: item.id,
-          title: item.title,
-          artist: item.uploader || item.channel || "Unknown Artist",
-          duration: item.duration,
-          thumbnail: item.thumbnail || `https://img.youtube.com/vi/${item.id}/hqdefault.jpg`,
-          url: `https://www.youtube.com/watch?v=${item.id}`,
-        };
-      } catch { return null; }
-    }).filter(Boolean);
+    const results = (data.items || []).map((item) => ({
+      id: item.url?.split("v=")[1] || item.videoId,
+      title: item.title,
+      artist: item.uploaderName || "Unknown Artist",
+      duration: item.duration,
+      thumbnail: item.thumbnail,
+      url: `https://www.youtube.com/watch?v=${item.url?.split("v=")[1] || item.videoId}`,
+    })).filter((item) => item.id);
 
     res.json({ results });
   } catch (err) {
@@ -73,13 +49,6 @@ export const searchSongs = async (req, res) => {
     res.status(500).json({ error: "Search failed, please try again" });
   }
 };
-// TEMP DEBUG
-try {
-  const { stdout: fmts } = await execAsync(`"${YTDLP}" ${COOKIES} ${PROXY} --list-formats "https://www.youtube.com/watch?v=${videoId}"`, { timeout: 60000 });
-  console.log("FORMATS:", fmts);
-} catch(e) {
-  console.log("FORMATS ERROR:", e.stderr);
-}
 
 // ── Get Stream URL ────────────────────────────────────────────
 export const getStreamUrl = async (req, res) => {
@@ -91,9 +60,15 @@ export const getStreamUrl = async (req, res) => {
     const cached = streamCache.get(videoId);
     if (cached && cached.expires > Date.now()) return res.json({ stream_url: cached.url, cached: true });
 
-    const JS_RUNTIME = NODE_PATH ? `--js-runtimes "node:${NODE_PATH}"` : "";
+    const data = await pipedFetch(`/streams/${videoId}`);
 
-const streamUrl = await ytdlp(`${JS_RUNTIME} --get-url --no-warnings --no-check-formats "https://www.youtube.com/watch?v=${videoId}"`);
+    // Get best audio stream
+    const audioStreams = data.audioStreams || [];
+    if (!audioStreams.length) return res.status(404).json({ error: "No audio stream found" });
+
+    // Sort by bitrate and pick best
+    const best = audioStreams.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0];
+    const streamUrl = best.url;
 
     if (!streamUrl) return res.status(404).json({ error: "Stream not found" });
 
@@ -111,15 +86,14 @@ export const getSongDetails = async (req, res) => {
     const { videoId } = req.params;
     if (!videoId || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) return res.status(400).json({ error: "Invalid video ID" });
 
-    const raw = await ytdlp(`--dump-json --no-warnings "https://www.youtube.com/watch?v=${videoId}"`);
-    const data = JSON.parse(raw);
+    const data = await pipedFetch(`/streams/${videoId}`);
 
     res.json({
-      id: data.id,
+      id: videoId,
       title: data.title,
-      artist: data.uploader || data.channel || "Unknown Artist",
+      artist: data.uploader || "Unknown Artist",
       duration: data.duration,
-      thumbnail: data.thumbnail,
+      thumbnail: data.thumbnailUrl,
       description: data.description?.slice(0, 200),
     });
   } catch (err) {
@@ -134,20 +108,15 @@ export const getRelatedSongs = async (req, res) => {
     const { videoId } = req.params;
     if (!videoId || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) return res.status(400).json({ error: "Invalid video ID" });
 
-    const raw = await ytdlp(`--dump-json --flat-playlist --no-warnings --playlist-items 1:8 "https://www.youtube.com/watch?v=${videoId}&list=RD${videoId}"`);
+    const data = await pipedFetch(`/streams/${videoId}`);
 
-    const results = raw.split("\n").filter(Boolean).slice(1, 11).map((line) => {
-      try {
-        const item = JSON.parse(line);
-        return {
-          id: item.id,
-          title: item.title,
-          artist: item.uploader || item.channel || "Unknown Artist",
-          duration: item.duration,
-          thumbnail: item.thumbnail || `https://img.youtube.com/vi/${item.id}/hqdefault.jpg`,
-        };
-      } catch { return null; }
-    }).filter(Boolean);
+    const results = (data.relatedStreams || []).slice(0, 10).map((item) => ({
+      id: item.url?.split("v=")[1] || item.videoId,
+      title: item.title,
+      artist: item.uploaderName || "Unknown Artist",
+      duration: item.duration,
+      thumbnail: item.thumbnail,
+    })).filter((item) => item.id);
 
     res.json({ results });
   } catch (err) {
