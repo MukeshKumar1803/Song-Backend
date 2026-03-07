@@ -57,30 +57,18 @@ export const searchSongs = async (req, res) => {
 export const getStreamUrl = async (req, res) => {
   try {
     const { videoId } = req.params;
-    if (!videoId || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) return res.status(400).json({ error: "Invalid video ID" });
+    if (!videoId || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) 
+      return res.status(400).json({ error: "Invalid video ID" });
 
-    // Check cache first
     const cached = streamCache.get(videoId);
-    if (cached && cached.expires > Date.now()) return res.json({ stream_url: cached.url, cached: true });
+    if (cached && cached.expires > Date.now()) 
+      return res.json({ stream_url: cached.url, cached: true });
 
-    const data = await invidiousFetch(`/api/v1/videos/${videoId}?fields=adaptiveFormats,formatStreams`);
+    // Construct Invidious proxy URL directly - no API call needed!
+    const streamUrl = `https://yewtu.be/latest_version?id=${videoId}&itag=140&local=true`;
 
-    // Get best audio stream from adaptiveFormats
-    const audioStreams = (data.adaptiveFormats || []).filter(
-      (f) => f.type?.startsWith("audio/")
-    );
-
-    // Fallback to formatStreams if no adaptive audio
-    const fallbackStreams = data.formatStreams || [];
-
-    const best = audioStreams.length
-      ? audioStreams.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0]
-      : fallbackStreams[0];
-
-    if (!best?.url) return res.status(404).json({ error: "No audio stream found" });
-
-    streamCache.set(videoId, { url: best.url, expires: Date.now() + 5 * 60 * 60 * 1000 });
-    res.json({ stream_url: best.url, cached: false });
+    streamCache.set(videoId, { url: streamUrl, expires: Date.now() + 5 * 60 * 60 * 1000 });
+    res.json({ stream_url: streamUrl, cached: false });
   } catch (err) {
     console.error("Stream error:", err);
     res.status(500).json({ error: "Could not get stream, please try again" });
