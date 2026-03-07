@@ -1,17 +1,18 @@
 import fetch from "node-fetch";
 
-// Piped API instances (fallbacks if one is down)
-const PIPED_INSTANCES = [
-  "https://pipedapi.kavin.rocks",
-  "https://piped-api.garudalinux.org",
-  "https://api.piped.projectsegfau.lt",
+// Invidious API instances (fallbacks if one is down)
+const INSTANCES = [
+  "https://invidious.nerdvpn.de",
+  "https://invidious.privacyredirect.com",
+  "https://inv.tux.pizza",
+  "https://invidious.slipfox.xyz",
 ];
 
 const streamCache = new Map();
 
-// Try multiple Piped instances until one works
-const pipedFetch = async (path) => {
-  for (const instance of PIPED_INSTANCES) {
+// Try multiple instances until one works
+const invidiousFetch = async (path) => {
+  for (const instance of INSTANCES) {
     try {
       const res = await fetch(`${instance}${path}`, {
         headers: { "User-Agent": "Mozilla/5.0" },
@@ -19,10 +20,10 @@ const pipedFetch = async (path) => {
       });
       if (res.ok) return await res.json();
     } catch (e) {
-      console.warn(`Piped instance ${instance} failed:`, e.message);
+      console.warn(`Instance ${instance} failed:`, e.message);
     }
   }
-  throw new Error("All Piped instances failed");
+  throw new Error("All Invidious instances failed");
 };
 
 // ── Search Songs ──────────────────────────────────────────────
@@ -32,15 +33,15 @@ export const searchSongs = async (req, res) => {
     if (!q || q.trim().length === 0) return res.status(400).json({ error: "Search query is required" });
 
     const safeQuery = encodeURIComponent(q.trim());
-    const data = await pipedFetch(`/search?q=${safeQuery}&filter=music_songs`);
+    const data = await invidiousFetch(`/api/v1/search?q=${safeQuery}&type=video&fields=videoId,title,author,lengthSeconds,videoThumbnails`);
 
-    const results = (data.items || []).map((item) => ({
-      id: item.url?.split("v=")[1] || item.videoId,
+    const results = (data || []).slice(0, 10).map((item) => ({
+      id: item.videoId,
       title: item.title,
-      artist: item.uploaderName || "Unknown Artist",
-      duration: item.duration,
-      thumbnail: item.thumbnail,
-      url: `https://www.youtube.com/watch?v=${item.url?.split("v=")[1] || item.videoId}`,
+      artist: item.author || "Unknown Artist",
+      duration: item.lengthSeconds,
+      thumbnail: item.videoThumbnails?.[0]?.url || `https://img.youtube.com/vi/${item.videoId}/hqdefault.jpg`,
+      url: `https://www.youtube.com/watch?v=${item.videoId}`,
     })).filter((item) => item.id);
 
     res.json({ results });
@@ -60,20 +61,24 @@ export const getStreamUrl = async (req, res) => {
     const cached = streamCache.get(videoId);
     if (cached && cached.expires > Date.now()) return res.json({ stream_url: cached.url, cached: true });
 
-    const data = await pipedFetch(`/streams/${videoId}`);
+    const data = await invidiousFetch(`/api/v1/videos/${videoId}?fields=adaptiveFormats,formatStreams`);
 
-    // Get best audio stream
-    const audioStreams = data.audioStreams || [];
-    if (!audioStreams.length) return res.status(404).json({ error: "No audio stream found" });
+    // Get best audio stream from adaptiveFormats
+    const audioStreams = (data.adaptiveFormats || []).filter(
+      (f) => f.type?.startsWith("audio/")
+    );
 
-    // Sort by bitrate and pick best
-    const best = audioStreams.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0];
-    const streamUrl = best.url;
+    // Fallback to formatStreams if no adaptive audio
+    const fallbackStreams = data.formatStreams || [];
 
-    if (!streamUrl) return res.status(404).json({ error: "Stream not found" });
+    const best = audioStreams.length
+      ? audioStreams.sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))[0]
+      : fallbackStreams[0];
 
-    streamCache.set(videoId, { url: streamUrl, expires: Date.now() + 5 * 60 * 60 * 1000 });
-    res.json({ stream_url: streamUrl, cached: false });
+    if (!best?.url) return res.status(404).json({ error: "No audio stream found" });
+
+    streamCache.set(videoId, { url: best.url, expires: Date.now() + 5 * 60 * 60 * 1000 });
+    res.json({ stream_url: best.url, cached: false });
   } catch (err) {
     console.error("Stream error:", err);
     res.status(500).json({ error: "Could not get stream, please try again" });
@@ -86,14 +91,14 @@ export const getSongDetails = async (req, res) => {
     const { videoId } = req.params;
     if (!videoId || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) return res.status(400).json({ error: "Invalid video ID" });
 
-    const data = await pipedFetch(`/streams/${videoId}`);
+    const data = await invidiousFetch(`/api/v1/videos/${videoId}?fields=title,author,lengthSeconds,videoThumbnails,description`);
 
     res.json({
       id: videoId,
       title: data.title,
-      artist: data.uploader || "Unknown Artist",
-      duration: data.duration,
-      thumbnail: data.thumbnailUrl,
+      artist: data.author || "Unknown Artist",
+      duration: data.lengthSeconds,
+      thumbnail: data.videoThumbnails?.[0]?.url || `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`,
       description: data.description?.slice(0, 200),
     });
   } catch (err) {
@@ -108,14 +113,14 @@ export const getRelatedSongs = async (req, res) => {
     const { videoId } = req.params;
     if (!videoId || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) return res.status(400).json({ error: "Invalid video ID" });
 
-    const data = await pipedFetch(`/streams/${videoId}`);
+    const data = await invidiousFetch(`/api/v1/videos/${videoId}?fields=recommendedVideos`);
 
-    const results = (data.relatedStreams || []).slice(0, 10).map((item) => ({
-      id: item.url?.split("v=")[1] || item.videoId,
+    const results = (data.recommendedVideos || []).slice(0, 10).map((item) => ({
+      id: item.videoId,
       title: item.title,
-      artist: item.uploaderName || "Unknown Artist",
-      duration: item.duration,
-      thumbnail: item.thumbnail,
+      artist: item.author || "Unknown Artist",
+      duration: item.lengthSeconds,
+      thumbnail: item.videoThumbnails?.[0]?.url || `https://img.youtube.com/vi/${item.videoId}/hqdefault.jpg`,
     })).filter((item) => item.id);
 
     res.json({ results });
