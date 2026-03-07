@@ -1,16 +1,19 @@
-import { exec } from "child_process";
+import { exec,execSync } from "child_process";
 import { promisify } from "util";
 import fs from "fs";
 import path from "path";
 import os from "os";
-import { execSync } from "child_process";
+
+const execAsync = promisify(exec);
+
+let NODE_PATH = "";
 try {
-  const nodePath = execSync("which node").toString().trim();
-  console.log("Node path:", nodePath);
+  NODE_PATH = execSync("which node").toString().trim();
+  console.log("Node path:", NODE_PATH);
 } catch(e) {
   console.log("Node not found:", e.message);
 }
-const execAsync = promisify(exec);
+
 
 // ── yt-dlp setup ──────────────────────────────────────────────
 const YTDLP = process.platform === "win32"
@@ -81,7 +84,9 @@ export const getStreamUrl = async (req, res) => {
     const cached = streamCache.get(videoId);
     if (cached && cached.expires > Date.now()) return res.json({ stream_url: cached.url, cached: true });
 
-    const streamUrl = await ytdlp(`--get-url --no-warnings --no-check-formats "https://www.youtube.com/watch?v=${videoId}"`);
+    const JS_RUNTIME = NODE_PATH ? `--js-runtimes "${NODE_PATH}"` : "";
+
+const streamUrl = await ytdlp(`${JS_RUNTIME} --get-url --no-warnings --no-check-formats "https://www.youtube.com/watch?v=${videoId}"`);
 
     if (!streamUrl) return res.status(404).json({ error: "Stream not found" });
 
