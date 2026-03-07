@@ -3,7 +3,13 @@ import { promisify } from "util";
 import fs from "fs";
 import path from "path";
 import os from "os";
-
+import { execSync } from "child_process";
+try {
+  const nodePath = execSync("which node").toString().trim();
+  console.log("Node path:", nodePath);
+} catch(e) {
+  console.log("Node not found:", e.message);
+}
 const execAsync = promisify(exec);
 
 // ── yt-dlp setup ──────────────────────────────────────────────
