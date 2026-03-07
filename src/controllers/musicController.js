@@ -1,31 +1,45 @@
-import fetch from "node-fetch";
+import { exec, execSync } from "child_process";
+import { promisify } from "util";
+import fs from "fs";
+import path from "path";
+import os from "os";
 
-// Invidious API instances (fallbacks if one is down)
-const INSTANCES = [
-  "https://yewtu.be",
-  "https://invidious.nerdvpn.de",
-  "https://invidious.privacyredirect.com",
-];
+const execAsync = promisify(exec);
 
+// ── yt-dlp setup ──────────────────────────────────────────────
+const YTDLP = process.platform === "win32"
+  ? "C:\\Users\\mk107\\AppData\\Roaming\\Python\\Python311\\Scripts\\yt-dlp.exe"
+  : "yt-dlp";
+
+// Copy cookies from read-only /etc/secrets to writable /tmp
+const SECRET_COOKIES = process.platform === "win32"
+  ? "C:\\Users\\mk107\\Documents\\Song\\backend\\cookies.txt"
+  : "/etc/secrets/cookies.txt";
+
+const COOKIES_PATH = path.join(os.tmpdir(), "yt-cookies.txt");
+if (fs.existsSync(SECRET_COOKIES)) {
+  fs.copyFileSync(SECRET_COOKIES, COOKIES_PATH);
+  console.log("Cookies copied to:", COOKIES_PATH);
+}
+
+const COOKIES = fs.existsSync(COOKIES_PATH) ? `--cookies "${COOKIES_PATH}"` : "";
+
+// Proxy only for streaming (to bypass YouTube IP block)
+const PROXY = process.env.PROXY_URL ? `--proxy "${process.env.PROXY_URL}"` : "";
+
+// Simple in-memory cache
 const streamCache = new Map();
 
-// Try multiple instances until one works
-const invidiousFetch = async (path) => {
-  for (const instance of INSTANCES) {
-    try {
-      const res = await fetch(`${instance}${path}`, {
-        headers: { 
-          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-          "Accept": "application/json",
-        },
-        signal: AbortSignal.timeout(20000),
-      });
-      if (res.ok) return await res.json();
-    } catch (e) {
-      console.warn(`Instance ${instance} failed:`, e.message);
-    }
-  }
-  throw new Error("All Invidious instances failed");
+// yt-dlp without proxy (for search/metadata - works fine on Render)
+const ytdlp = async (args) => {
+  const { stdout } = await execAsync(`"${YTDLP}" ${COOKIES} ${args}`, { timeout: 60000 });
+  return stdout.trim();
+};
+
+// yt-dlp with proxy (for streaming only)
+const ytdlpStream = async (args) => {
+  const { stdout } = await execAsync(`"${YTDLP}" ${COOKIES} ${PROXY} ${args}`, { timeout: 60000 });
+  return stdout.trim();
 };
 
 // ── Search Songs ──────────────────────────────────────────────
@@ -34,17 +48,24 @@ export const searchSongs = async (req, res) => {
     const { q } = req.query;
     if (!q || q.trim().length === 0) return res.status(400).json({ error: "Search query is required" });
 
-    const safeQuery = encodeURIComponent(q.trim());
-    const data = await invidiousFetch(`/api/v1/search?q=${safeQuery}&type=video&fields=videoId,title,author,lengthSeconds,videoThumbnails`);
+    const safeQuery = q.replace(/[^a-zA-Z0-9\s\-_.,!?']/g, "").trim();
+    if (!safeQuery) return res.status(400).json({ error: "Invalid search query" });
 
-    const results = (data || []).slice(0, 10).map((item) => ({
-      id: item.videoId,
-      title: item.title,
-      artist: item.author || "Unknown Artist",
-      duration: item.lengthSeconds,
-      thumbnail: item.videoThumbnails?.[0]?.url || `https://img.youtube.com/vi/${item.videoId}/hqdefault.jpg`,
-      url: `https://www.youtube.com/watch?v=${item.videoId}`,
-    })).filter((item) => item.id);
+    const raw = await ytdlp(`"ytsearch10:${safeQuery}" --dump-json --flat-playlist --no-warnings`);
+
+    const results = raw.split("\n").filter(Boolean).map((line) => {
+      try {
+        const item = JSON.parse(line);
+        return {
+          id: item.id,
+          title: item.title,
+          artist: item.uploader || item.channel || "Unknown Artist",
+          duration: item.duration,
+          thumbnail: item.thumbnail || `https://img.youtube.com/vi/${item.id}/hqdefault.jpg`,
+          url: `https://www.youtube.com/watch?v=${item.id}`,
+        };
+      } catch { return null; }
+    }).filter(Boolean);
 
     res.json({ results });
   } catch (err) {
@@ -57,15 +78,15 @@ export const searchSongs = async (req, res) => {
 export const getStreamUrl = async (req, res) => {
   try {
     const { videoId } = req.params;
-    if (!videoId || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) 
-      return res.status(400).json({ error: "Invalid video ID" });
+    if (!videoId || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) return res.status(400).json({ error: "Invalid video ID" });
 
+    // Check cache first
     const cached = streamCache.get(videoId);
-    if (cached && cached.expires > Date.now()) 
-      return res.json({ stream_url: cached.url, cached: true });
+    if (cached && cached.expires > Date.now()) return res.json({ stream_url: cached.url, cached: true });
 
-    // Construct Invidious proxy URL directly - no API call needed!
-    const streamUrl = `https://yewtu.be/latest_version?id=${videoId}&itag=140&local=true`;
+    const streamUrl = await ytdlpStream(`-f "bestaudio/best" --get-url --no-warnings "https://www.youtube.com/watch?v=${videoId}"`);
+
+    if (!streamUrl) return res.status(404).json({ error: "Stream not found" });
 
     streamCache.set(videoId, { url: streamUrl, expires: Date.now() + 5 * 60 * 60 * 1000 });
     res.json({ stream_url: streamUrl, cached: false });
@@ -81,14 +102,15 @@ export const getSongDetails = async (req, res) => {
     const { videoId } = req.params;
     if (!videoId || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) return res.status(400).json({ error: "Invalid video ID" });
 
-    const data = await invidiousFetch(`/api/v1/videos/${videoId}?fields=title,author,lengthSeconds,videoThumbnails,description`);
+    const raw = await ytdlp(`--dump-json --no-warnings "https://www.youtube.com/watch?v=${videoId}"`);
+    const data = JSON.parse(raw);
 
     res.json({
-      id: videoId,
+      id: data.id,
       title: data.title,
-      artist: data.author || "Unknown Artist",
-      duration: data.lengthSeconds,
-      thumbnail: data.videoThumbnails?.[0]?.url || `https://img.youtube.com/vi/${videoId}/hqdefault.jpg`,
+      artist: data.uploader || data.channel || "Unknown Artist",
+      duration: data.duration,
+      thumbnail: data.thumbnail,
       description: data.description?.slice(0, 200),
     });
   } catch (err) {
@@ -103,15 +125,20 @@ export const getRelatedSongs = async (req, res) => {
     const { videoId } = req.params;
     if (!videoId || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) return res.status(400).json({ error: "Invalid video ID" });
 
-    const data = await invidiousFetch(`/api/v1/videos/${videoId}?fields=recommendedVideos`);
+    const raw = await ytdlp(`--dump-json --flat-playlist --no-warnings --playlist-items 1:8 "https://www.youtube.com/watch?v=${videoId}&list=RD${videoId}"`);
 
-    const results = (data.recommendedVideos || []).slice(0, 10).map((item) => ({
-      id: item.videoId,
-      title: item.title,
-      artist: item.author || "Unknown Artist",
-      duration: item.lengthSeconds,
-      thumbnail: item.videoThumbnails?.[0]?.url || `https://img.youtube.com/vi/${item.videoId}/hqdefault.jpg`,
-    })).filter((item) => item.id);
+    const results = raw.split("\n").filter(Boolean).slice(1, 11).map((line) => {
+      try {
+        const item = JSON.parse(line);
+        return {
+          id: item.id,
+          title: item.title,
+          artist: item.uploader || item.channel || "Unknown Artist",
+          duration: item.duration,
+          thumbnail: item.thumbnail || `https://img.youtube.com/vi/${item.id}/hqdefault.jpg`,
+        };
+      } catch { return null; }
+    }).filter(Boolean);
 
     res.json({ results });
   } catch (err) {
