@@ -3,6 +3,7 @@ import { promisify } from "util";
 import fs from "fs";
 import path from "path";
 import os from "os";
+import fetch from "node-fetch";
 
 const execAsync = promisify(exec);
 
@@ -80,15 +81,21 @@ export const getStreamUrl = async (req, res) => {
     const { videoId } = req.params;
     if (!videoId || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) return res.status(400).json({ error: "Invalid video ID" });
 
-    // Check cache first
     const cached = streamCache.get(videoId);
     if (cached && cached.expires > Date.now()) return res.json({ stream_url: cached.url, cached: true });
 
-    const streamUrl = await ytdlpStream(`-f "bestaudio/best" --get-url --no-warnings "https://www.youtube.com/watch?v=${videoId}"`);
+    // Follow redirect to get final googlevideo.com URL
+    const proxyUrl = `https://yewtu.be/latest_version?id=${videoId}&itag=140&local=true`;
+    const response = await fetch(proxyUrl, {
+      redirect: "follow",
+      headers: { "User-Agent": "Mozilla/5.0" },
+      signal: AbortSignal.timeout(15000),
+    });
 
-    if (!streamUrl) return res.status(404).json({ error: "Stream not found" });
+    const streamUrl = response.url;
+    if (!streamUrl || !streamUrl.includes("googlevideo")) return res.status(404).json({ error: "Stream not found" });
 
-    streamCache.set(videoId, { url: streamUrl, expires: Date.now() + 5 * 60 * 60 * 1000 });
+    streamCache.set(videoId, { url: streamUrl, expires: Date.now() + 1 * 60 * 60 * 1000 });
     res.json({ stream_url: streamUrl, cached: false });
   } catch (err) {
     console.error("Stream error:", err);
