@@ -2,10 +2,9 @@ import fetch from "node-fetch";
 
 // Invidious API instances (fallbacks if one is down)
 const INSTANCES = [
+  "https://inv.nadeko.net",
+  "https://yewtu.be",
   "https://invidious.nerdvpn.de",
-  "https://invidious.privacyredirect.com",
-  "https://inv.tux.pizza",
-  "https://invidious.slipfox.xyz",
 ];
 
 const streamCache = new Map();
