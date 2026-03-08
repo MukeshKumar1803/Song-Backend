@@ -1,7 +1,7 @@
 import express from "express";
 import {
   searchSongs, getSongDetails, getRelatedSongs,
-  searchPlaylists, getPlaylistSongs,
+  searchPlaylists, getPlaylistSongs, importSpotifyPlaylist,
 } from "../controllers/musicController.js";
 import { requireAuth } from "../middleware/auth.js";
 
@@ -12,5 +12,6 @@ router.get("/details/:videoId", requireAuth, getSongDetails);
 router.get("/related/:videoId", requireAuth, getRelatedSongs);
 router.get("/playlist-search", requireAuth, searchPlaylists);
 router.get("/playlist/:playlistId/songs", requireAuth, getPlaylistSongs);
+router.post("/import-spotify", requireAuth, importSpotifyPlaylist);
 
 export default router;
