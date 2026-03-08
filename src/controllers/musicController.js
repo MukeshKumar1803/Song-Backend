@@ -190,3 +190,79 @@ export const getRelatedSongs = async (req, res) => {
     res.status(500).json({ error: "Could not get related songs" });
   }
 };
+
+// ── Search Playlists ──────────────────────────────────────────
+export const searchPlaylists = async (req, res) => {
+  try {
+    const { q } = req.query;
+    if (!q?.trim()) return res.status(400).json({ error: "Query required" });
+
+    const response = await fetch("https://www.youtube.com/youtubei/v1/search?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "User-Agent": "Mozilla/5.0", "X-YouTube-Client-Name": "1", "X-YouTube-Client-Version": "2.20231219.04.00" },
+      body: JSON.stringify({
+        query: q.trim(),
+        context: { client: { clientName: "WEB", clientVersion: "2.20231219.04.00", hl: "en", gl: "US" } },
+        params: "EgIQAw%3D%3D", // filter: playlists only
+      }),
+      signal: AbortSignal.timeout(10000),
+    });
+
+    const data = await response.json();
+    const contents = data?.contents?.twoColumnSearchResultsRenderer
+      ?.primaryContents?.sectionListRenderer?.contents?.[0]
+      ?.itemSectionRenderer?.contents || [];
+
+    const results = contents
+      .filter(item => item.lockupViewModel || item.playlistRenderer)
+      .slice(0, 12)
+      .map(item => {
+        const p = item.playlistRenderer || item.lockupViewModel;
+        if (!p) return null;
+
+        // playlistRenderer format
+        if (item.playlistRenderer) {
+          const id = item.playlistRenderer.playlistId;
+          const title = item.playlistRenderer.title?.simpleText || "Unknown Playlist";
+          const count = item.playlistRenderer.videoCount || "?";
+          const thumbnail = item.playlistRenderer.thumbnails?.[0]?.thumbnails?.slice(-1)[0]?.url || "";
+          const channel = item.playlistRenderer.shortBylineText?.runs?.[0]?.text || "";
+          return { id, title, songCount: count, thumbnail, channel, type: "playlist" };
+        }
+        return null;
+      })
+      .filter(Boolean);
+
+    res.json({ results });
+  } catch (err) {
+    console.error("Playlist search error:", err);
+    res.status(500).json({ error: "Playlist search failed" });
+  }
+};
+
+// ── Get Playlist Songs ────────────────────────────────────────
+export const getPlaylistSongs = async (req, res) => {
+  try {
+    const { playlistId } = req.params;
+    if (!playlistId) return res.status(400).json({ error: "Playlist ID required" });
+
+    const raw = await ytdlp(`--dump-json --flat-playlist --no-warnings --playlist-items 1:50 "https://www.youtube.com/playlist?list=${playlistId}"`);
+    const songs = raw.split("\n").filter(Boolean).map(line => {
+      try {
+        const item = JSON.parse(line);
+        return {
+          id: item.id,
+          title: item.title,
+          artist: item.uploader || item.channel || "Unknown Artist",
+          duration: item.duration,
+          thumbnail: item.thumbnail || `https://img.youtube.com/vi/${item.id}/hqdefault.jpg`,
+        };
+      } catch { return null; }
+    }).filter(Boolean);
+
+    res.json({ songs });
+  } catch (err) {
+    console.error("Playlist songs error:", err);
+    res.status(500).json({ error: "Could not fetch playlist songs" });
+  }
+};
