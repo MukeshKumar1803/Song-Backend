@@ -46,21 +46,14 @@ export const searchSongs = async (req, res) => {
       body: JSON.stringify({
         query: q.trim(),
         context: {
-          client: {
-            clientName: "WEB",
-            clientVersion: "2.20231219.04.00",
-            hl: "en",
-            gl: "US",
-          },
+          client: { clientName: "WEB", clientVersion: "2.20231219.04.00", hl: "en", gl: "US" },
         },
-        params: "EgIQAQ%3D%3D", // filter: songs/music
+        params: "EgIQAQ%3D%3D",
       }),
       signal: AbortSignal.timeout(10000),
     });
 
     const data = await response.json();
-
-    // Extract video results from innertube response
     const contents = data?.contents?.twoColumnSearchResultsRenderer
       ?.primaryContents?.sectionListRenderer?.contents?.[0]
       ?.itemSectionRenderer?.contents || [];
@@ -75,7 +68,7 @@ export const searchSongs = async (req, res) => {
         const artist = v.ownerText?.runs?.[0]?.text || v.shortBylineText?.runs?.[0]?.text || "Unknown Artist";
         const durationText = v.lengthText?.simpleText || "0:00";
         const parts = durationText.split(":").map(Number);
-        const duration = parts.length === 2 ? parts[0] * 60 + parts[1] : parts[0] * 3600 + parts[1] * 60 + parts[2];
+        const duration = parts.length === 2 ? parts[0] * 60 + parts[1] : parts[0] * 3600 + parts[1] * 60 + (parts[2] || 0);
         const thumbnail = `https://img.youtube.com/vi/${id}/hqdefault.jpg`;
         return { id, title, artist, duration, thumbnail, url: `https://www.youtube.com/watch?v=${id}` };
       })
@@ -84,7 +77,6 @@ export const searchSongs = async (req, res) => {
     res.json({ results });
   } catch (err) {
     console.error("Search error:", err);
-    // Fallback to yt-dlp if innertube fails
     try {
       const safeQuery = req.query.q.replace(/[^a-zA-Z0-9\s\-_.,!?']/g, "").trim();
       const raw = await ytdlp(`"ytsearch10:${safeQuery}" --dump-json --flat-playlist --no-warnings`);
@@ -112,10 +104,8 @@ export const getSongDetails = async (req, res) => {
   try {
     const { videoId } = req.params;
     if (!videoId || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) return res.status(400).json({ error: "Invalid video ID" });
-
     const raw = await ytdlp(`--dump-json --no-warnings "https://www.youtube.com/watch?v=${videoId}"`);
     const data = JSON.parse(raw);
-
     res.json({
       id: data.id, title: data.title,
       artist: data.uploader || data.channel || "Unknown Artist",
@@ -134,29 +124,18 @@ export const getRelatedSongs = async (req, res) => {
     const { videoId } = req.params;
     if (!videoId || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) return res.status(400).json({ error: "Invalid video ID" });
 
-    // Use innertube for related too — much faster
     const response = await fetch(`https://www.youtube.com/youtubei/v1/next?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8`, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "User-Agent": "Mozilla/5.0",
-        "X-YouTube-Client-Name": "1",
-        "X-YouTube-Client-Version": "2.20231219.04.00",
-      },
+      headers: { "Content-Type": "application/json", "User-Agent": "Mozilla/5.0", "X-YouTube-Client-Name": "1", "X-YouTube-Client-Version": "2.20231219.04.00" },
       body: JSON.stringify({
         videoId,
-        context: {
-          client: { clientName: "WEB", clientVersion: "2.20231219.04.00", hl: "en", gl: "US" },
-        },
+        context: { client: { clientName: "WEB", clientVersion: "2.20231219.04.00", hl: "en", gl: "US" } },
       }),
       signal: AbortSignal.timeout(10000),
     });
 
     const data = await response.json();
-
-    const items = data?.contents?.twoColumnWatchNextResults
-      ?.secondaryResults?.secondaryResults?.results || [];
-
+    const items = data?.contents?.twoColumnWatchNextResults?.secondaryResults?.secondaryResults?.results || [];
     const results = items
       .filter(i => i.compactVideoRenderer)
       .slice(0, 10)
@@ -168,14 +147,13 @@ export const getRelatedSongs = async (req, res) => {
         const thumbnail = `https://img.youtube.com/vi/${id}/hqdefault.jpg`;
         const durationText = v.lengthText?.simpleText || "0:00";
         const parts = durationText.split(":").map(Number);
-        const duration = parts.length === 2 ? parts[0] * 60 + parts[1] : parts[0] * 3600 + parts[1] * 60 + parts[2];
+        const duration = parts.length === 2 ? parts[0] * 60 + parts[1] : parts[0] * 3600 + parts[1] * 60 + (parts[2] || 0);
         return { id, title, artist, duration, thumbnail };
       })
       .filter(i => i.id);
 
     if (results.length > 0) return res.json({ results });
 
-    // Fallback to yt-dlp
     const raw = await ytdlp(`--dump-json --flat-playlist --no-warnings --playlist-items 1:8 "https://www.youtube.com/watch?v=${videoId}&list=RD${videoId}"`);
     const fallback = raw.split("\n").filter(Boolean).slice(1, 11).map((line) => {
       try {
@@ -184,7 +162,6 @@ export const getRelatedSongs = async (req, res) => {
       } catch { return null; }
     }).filter(Boolean);
     res.json({ results: fallback });
-
   } catch (err) {
     console.error("Related error:", err);
     res.status(500).json({ error: "Could not get related songs" });
@@ -199,41 +176,73 @@ export const searchPlaylists = async (req, res) => {
 
     const response = await fetch("https://www.youtube.com/youtubei/v1/search?key=AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "User-Agent": "Mozilla/5.0", "X-YouTube-Client-Name": "1", "X-YouTube-Client-Version": "2.20231219.04.00" },
+      headers: {
+        "Content-Type": "application/json",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+        "X-YouTube-Client-Name": "1",
+        "X-YouTube-Client-Version": "2.20231219.04.00",
+      },
       body: JSON.stringify({
-        query: q.trim(),
-        context: { client: { clientName: "WEB", clientVersion: "2.20231219.04.00", hl: "en", gl: "US" } },
-        params: "EgIQAw%3D%3D", // filter: playlists only
+        query: q.trim() + " playlist",
+        context: {
+          client: { clientName: "WEB", clientVersion: "2.20231219.04.00", hl: "en", gl: "US" },
+        },
+        params: "EgIQAw%3D%3D",
       }),
       signal: AbortSignal.timeout(10000),
     });
 
     const data = await response.json();
-    const contents = data?.contents?.twoColumnSearchResultsRenderer
-      ?.primaryContents?.sectionListRenderer?.contents?.[0]
-      ?.itemSectionRenderer?.contents || [];
 
-    const results = contents
-      .filter(item => item.lockupViewModel || item.playlistRenderer)
+    // Walk all sections
+    const sections = data?.contents?.twoColumnSearchResultsRenderer
+      ?.primaryContents?.sectionListRenderer?.contents || [];
+
+    const allItems = [];
+    for (const section of sections) {
+      const items = section?.itemSectionRenderer?.contents || [];
+      allItems.push(...items);
+    }
+
+    const results = allItems
+      .filter(item => item.playlistRenderer)
       .slice(0, 12)
       .map(item => {
-        const p = item.playlistRenderer || item.lockupViewModel;
-        if (!p) return null;
-
-        // playlistRenderer format
-        if (item.playlistRenderer) {
-          const id = item.playlistRenderer.playlistId;
-          const title = item.playlistRenderer.title?.simpleText || "Unknown Playlist";
-          const count = item.playlistRenderer.videoCount || "?";
-          const thumbnail = item.playlistRenderer.thumbnails?.[0]?.thumbnails?.slice(-1)[0]?.url || "";
-          const channel = item.playlistRenderer.shortBylineText?.runs?.[0]?.text || "";
-          return { id, title, songCount: count, thumbnail, channel, type: "playlist" };
-        }
-        return null;
+        const p = item.playlistRenderer;
+        const id = p.playlistId;
+        if (!id) return null;
+        const title = p.title?.simpleText || p.title?.runs?.[0]?.text || "Unknown Playlist";
+        const songCount = p.videoCount || "?";
+        const thumbs = p.thumbnails?.[0]?.thumbnails || [];
+        const thumbnail = thumbs[thumbs.length - 1]?.url || "";
+        const channel = p.longBylineText?.runs?.[0]?.text || p.shortBylineText?.runs?.[0]?.text || "";
+        return { id, title, songCount, thumbnail, channel, type: "playlist" };
       })
       .filter(Boolean);
 
-    res.json({ results });
+    if (results.length > 0) return res.json({ results });
+
+    // Fallback to yt-dlp
+    const safeQuery = q.replace(/[^a-zA-Z0-9\s\-_.,!?']/g, "").trim();
+    const raw = await ytdlp(`"ytsearch15:${safeQuery} playlist" --dump-json --flat-playlist --no-warnings`);
+    const fallback = raw.split("\n").filter(Boolean).map(line => {
+      try {
+        const item = JSON.parse(line);
+        if (item.ie_key === "YoutubeTab" || item.playlist_id) {
+          return {
+            id: item.id || item.playlist_id,
+            title: item.title,
+            songCount: item.playlist_count || "?",
+            thumbnail: item.thumbnail || "",
+            channel: item.uploader || item.channel || "",
+            type: "playlist",
+          };
+        }
+        return null;
+      } catch { return null; }
+    }).filter(Boolean);
+
+    res.json({ results: fallback });
   } catch (err) {
     console.error("Playlist search error:", err);
     res.status(500).json({ error: "Playlist search failed" });
