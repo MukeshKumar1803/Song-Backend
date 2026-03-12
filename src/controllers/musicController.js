@@ -185,16 +185,22 @@ export const searchPlaylists = async (req, res) => {
 
     const html = await pageRes.text();
 
-    // Extract ytInitialData from page
-    const match = html.match(/var ytInitialData = ({.+?});<\/script>/s)
-      || html.match(/ytInitialData = ({.+?});\s*(?:var|window|<\/script>)/s);
-
-    if (!match) {
-      console.log("ytInitialData not found");
-      return res.status(500).json({ error: "Could not parse YouTube page" });
+    // Extract ytInitialData — try multiple patterns
+    let ytData = null;
+    const patterns = [
+      /var ytInitialData\s*=\s*({.+?});\s*<\/script>/s,
+      /window\["ytInitialData"\]\s*=\s*({.+?});\s*/s,
+      /ytInitialData\s*=\s*({.+?});\s*(?:var |window\.|<\/script>)/s,
+    ];
+    for (const pattern of patterns) {
+      const m = html.match(pattern);
+      if (m) { try { ytData = JSON.parse(m[1]); break; } catch {} }
     }
 
-    const ytData = JSON.parse(match[1]);
+    if (!ytData) {
+      console.log("ytInitialData not found, html length:", html.length, "snippet:", html.slice(0, 300));
+      return res.status(500).json({ error: "Could not parse YouTube page" });
+    }
     const sections = ytData?.contents?.twoColumnSearchResultsRenderer
       ?.primaryContents?.sectionListRenderer?.contents || [];
 
