@@ -170,36 +170,62 @@ export const searchPlaylists = async (req, res) => {
     const { q } = req.query;
     if (!q?.trim()) return res.status(400).json({ error: "Query required" });
 
-    const safeQuery = q.replace(/[^a-zA-Z0-9\s\-_.,!?']/g, "").trim();
-    console.log(`Searching playlists: "${safeQuery}"`);
+    // Scrape YouTube search results page with playlist filter (sp=EgIQAw%3D%3D)
+    const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(q.trim())}&sp=EgIQAw%3D%3D`;
+    console.log("Playlist search:", searchUrl);
 
-    const raw = await ytdlp(
-      `"ytsearch15:${safeQuery} playlist" --dump-json --flat-playlist --no-warnings`
-    );
+    const pageRes = await fetch(searchUrl, {
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/122.0.0.0 Safari/537.36",
+        "Accept-Language": "en-US,en;q=0.9",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      },
+      signal: AbortSignal.timeout(15000),
+    });
 
-    const all = raw.split("\n").filter(Boolean).map(line => {
-      try { return JSON.parse(line); } catch { return null; }
-    }).filter(Boolean);
+    const html = await pageRes.text();
 
-    // Filter only playlist results
-    const results = all
-      .filter(item => item.ie_key === "YoutubeTab" || item._type === "url" && item.url?.includes("playlist"))
+    // Extract ytInitialData from page
+    const match = html.match(/var ytInitialData = ({.+?});<\/script>/s)
+      || html.match(/ytInitialData = ({.+?});\s*(?:var|window|<\/script>)/s);
+
+    if (!match) {
+      console.log("ytInitialData not found");
+      return res.status(500).json({ error: "Could not parse YouTube page" });
+    }
+
+    const ytData = JSON.parse(match[1]);
+    const sections = ytData?.contents?.twoColumnSearchResultsRenderer
+      ?.primaryContents?.sectionListRenderer?.contents || [];
+
+    const allItems = [];
+    for (const section of sections) {
+      allItems.push(...(section?.itemSectionRenderer?.contents || []));
+    }
+
+    console.log(`${allItems.length} items total, ${allItems.filter(i => i.playlistRenderer).length} playlists`);
+
+    const results = allItems
+      .filter(i => i.playlistRenderer)
       .slice(0, 12)
-      .map(item => ({
-        id: item.id,
-        title: item.title || "Unknown Playlist",
-        songCount: item.playlist_count || "?",
-        thumbnail: item.thumbnail || `https://img.youtube.com/vi/default/hqdefault.jpg`,
-        channel: item.uploader || item.channel || "",
-        type: "playlist",
-      }))
-      .filter(i => i.id);
+      .map(item => {
+        const p = item.playlistRenderer;
+        const id = p.playlistId;
+        if (!id) return null;
+        const title = p.title?.simpleText || p.title?.runs?.[0]?.text || "Unknown Playlist";
+        const songCount = p.videoCount || "?";
+        const thumbs = p.thumbnails?.[0]?.thumbnails || [];
+        const thumbnail = thumbs[thumbs.length - 1]?.url || "";
+        const channel = p.longBylineText?.runs?.[0]?.text || p.shortBylineText?.runs?.[0]?.text || "";
+        return { id, title, songCount, thumbnail, channel, type: "playlist" };
+      })
+      .filter(Boolean);
 
-    console.log(`Playlist search: ${results.length} results`);
+    console.log(`Returning ${results.length} playlists`);
     res.json({ results });
   } catch (err) {
     console.error("Playlist search error:", err.message);
-    res.status(500).json({ error: "Playlist search failed" });
+    res.status(500).json({ error: "Playlist search failed: " + err.message });
   }
 };
 
