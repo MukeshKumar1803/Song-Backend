@@ -479,3 +479,29 @@ export const importSpotifyPlaylist = async (req, res) => {
     res.status(500).json({ error: "Import failed: " + err.message });
   }
 };
+// ── Get Stream URL for native audio playback ─────────────────
+// Returns direct audio URL so <audio> element can play it
+// This is what enables background play on iOS and Android
+export const getStreamUrl = async (req, res) => {
+  try {
+    const { videoId } = req.params;
+    if (!videoId) return res.status(400).json({ error: "Video ID required" });
+
+    // yt-dlp --get-url returns the direct stream URL without downloading
+    // bestaudio[ext=m4a] preferred — m4a plays natively on iOS/Android
+    // bestaudio fallback for everything else
+    const url = await ytdlp(
+      `"https://www.youtube.com/watch?v=${videoId}" --get-url -f "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio" --no-warnings`
+    );
+
+    if (!url || !url.startsWith("http")) {
+      return res.status(404).json({ error: "Stream URL not found" });
+    }
+
+    // URLs expire after ~6 hours — client should re-fetch if audio errors
+    res.json({ url: url.trim(), videoId });
+  } catch (err) {
+    console.error("getStreamUrl error:", err.message);
+    res.status(500).json({ error: "Failed to get stream URL" });
+  }
+};
