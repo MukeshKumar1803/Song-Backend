@@ -45,7 +45,8 @@ if (process.platform !== "win32") {
       const dir = path.dirname(binaryPath);
       if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
       console.log("Downloading yt-dlp binary...");
-      execSync(`curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o "${binaryPath}" && chmod +x "${binaryPath}"`);
+      execSync(`curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o "${binaryPath}"`);
+      fs.chmodSync(binaryPath, 0o755);
       console.log("yt-dlp binary ready at:", binaryPath);
     } catch (err) {
       console.error("Failed to setup auto-download:", err);
