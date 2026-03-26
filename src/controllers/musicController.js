@@ -17,14 +17,19 @@ const COOKIES_PATH = path.join(os.tmpdir(), "yt-cookies.txt");
 if (fs.existsSync(SECRET_COOKIES)) {
   try {
     let content = fs.readFileSync(SECRET_COOKIES, "utf8").trim();
-    // Auto-detect base64: usually starts with 'IyBOZXRz...'. 
-    // We check if it's a valid base64 and if the decoded result looks like Netscape format.
-    const looksLikeBase64 = /^[A-Za-z0-9+/=]+$/.test(content);
-    if (looksLikeBase64 && content.length > 50) {
-      const decoded = Buffer.from(content, "base64").toString("utf8");
-      if (decoded.includes("Netscape")) {
-        console.log("Detected base64 Netscape cookies, decoding...");
-        content = decoded;
+    // Auto-detect base64: strip all whitespace and literal '\n' sequences
+    const normalized = content.replace(/\\n/g, "").replace(/\s/g, "");
+    
+    // If it starts with 'IyBOZXRz' (base64 for '# Nets') it's almost certainly our cookie file
+    if (normalized.startsWith("IyBOZXRz") && normalized.length > 50) {
+      try {
+        const decoded = Buffer.from(normalized, "base64").toString("utf8");
+        if (decoded.includes("Netscape")) {
+          console.log("Detected base64 Netscape cookies, decoding...");
+          content = decoded;
+        }
+      } catch (e) {
+        console.error("Base64 decoding failed:", e);
       }
     }
     fs.writeFileSync(COOKIES_PATH, content);
