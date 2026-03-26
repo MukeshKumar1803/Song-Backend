@@ -7,9 +7,26 @@ import fetch from "node-fetch";
 
 const execAsync = promisify(exec);
 
-const YTDLP = process.platform === "win32"
-  ? "C:\\Users\\mk107\\AppData\\Roaming\\Python\\Python311\\Scripts\\yt-dlp.exe"
-  : "yt-dlp";
+const getYtdlpPath = () => {
+  if (process.platform === "win32") {
+    return "C:\\Users\\mk107\\AppData\\Roaming\\Python\\Python311\\Scripts\\yt-dlp.exe";
+  }
+  // Common paths on Render/Linux
+  const paths = [
+    "yt-dlp",
+    "/opt/render/project/src/.venv/bin/yt-dlp",
+    "/opt/render/project/poetry/bin/yt-dlp", // if installed via poetry
+    `${process.env.HOME}/.local/bin/yt-dlp`,
+    "/usr/local/bin/yt-dlp"
+  ];
+  for (const p of paths) {
+    if (p === "yt-dlp") continue; // check this last or via command -v
+    if (fs.existsSync(p)) return p;
+  }
+  return "yt-dlp"; // fallback to PATH
+};
+
+const YTDLP = getYtdlpPath();
 
 const SECRET_COOKIES = process.platform === "win32"
   ? "C:\\Users\\mk107\\Documents\\Song\\backend\\cookies.txt"
