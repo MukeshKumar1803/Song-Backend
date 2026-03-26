@@ -7,8 +7,8 @@ import { requireAuth } from "../middleware/auth.js";
 
 const router = express.Router();
 
-router.get("/search", requireAuth, searchSongs);
-router.get("/stream/:videoId", requireAuth, getStreamUrl);   // ← NEW: native audio stream
+router.get("/search", searchSongs); // ← TEMPORARILY REMOVED requireAuth for live testing
+router.get("/stream/:videoId", getStreamUrl);   // ← TEMPORARILY REMOVED requireAuth for live testing
 router.get("/details/:videoId", requireAuth, getSongDetails);
 router.get("/related/:videoId", requireAuth, getRelatedSongs);
 router.get("/mix/:videoId", requireAuth, getMixSongs);
