@@ -7,8 +7,8 @@ import { requireAuth } from "../middleware/auth.js";
 
 const router = express.Router();
 
-router.get("/search", searchSongs); // ← TEMP DISABLE FOR FINAL VERIFICATION
-router.get("/stream/:videoId", getStreamUrl); // ← TEMP DISABLE FOR FINAL VERIFICATION
+router.get("/search", requireAuth, searchSongs);
+router.get("/stream/:videoId", requireAuth, getStreamUrl);
 router.get("/details/:videoId", requireAuth, getSongDetails);
 router.get("/related/:videoId", requireAuth, getRelatedSongs);
 router.get("/mix/:videoId", requireAuth, getMixSongs);

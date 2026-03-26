@@ -36,21 +36,23 @@ if (fs.existsSync(SECRET_COOKIES)) {
 
 const COOKIES_ARG = fs.existsSync(COOKIES_PATH) ? COOKIES_PATH : null;
 
+const YTDLP_BIN = path.join(process.cwd(), "yt-dlp-linux");
+
 // AUTO-DOWNLOAD SAFETY NET FOR RENDER
 if (process.platform !== "win32") {
-  const binaryPath = path.join(process.cwd(), "node_modules", "yt-dlp-exec", "bin", "yt-dlp");
-  if (!fs.existsSync(binaryPath)) {
-    console.log("yt-dlp binary missing, attempting auto-download...");
+  if (!fs.existsSync(YTDLP_BIN)) {
+    console.log("yt-dlp binary missing, attempting auto-download to:", YTDLP_BIN);
     try {
-      const dir = path.dirname(binaryPath);
-      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-      console.log("Downloading yt-dlp binary...");
-      execSync(`curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o "${binaryPath}"`);
-      fs.chmodSync(binaryPath, 0o755);
-      console.log("yt-dlp binary ready at:", binaryPath);
+      execSync(`curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o "${YTDLP_BIN}"`);
+      fs.chmodSync(YTDLP_BIN, 0o755);
+      const stat = fs.statSync(YTDLP_BIN);
+      console.log("yt-dlp binary downloaded. Stats:", stat.mode.toString(8), "UID:", stat.uid);
     } catch (err) {
       console.error("Failed to setup auto-download:", err);
     }
+  } else {
+    // Ensure it's executable if it exists
+    try { fs.chmodSync(YTDLP_BIN, 0o755); } catch {}
   }
 }
 
@@ -62,7 +64,10 @@ const ytdlp = async (url, flags = {}) => {
     };
     if (COOKIES_ARG) options.cookies = COOKIES_ARG;
 
-    const output = await ytdlpRunner(url, options);
+    // Use yt-dlp-exec with custom binary path on Linux
+    const runner = process.platform === "win32" ? ytdlpRunner : (await import("yt-dlp-exec")).create(YTDLP_BIN);
+    const output = await runner(url, options);
+    
     // If output is an array of lines (common with --get-url), take the first one
     if (Array.isArray(output)) return output[0]?.trim();
     if (typeof output === "string") return output.trim();
