@@ -5,17 +5,9 @@ import path from "path";
 import os from "os";
 import fetch from "node-fetch";
 
+import ytdlpRunner from "yt-dlp-exec";
+
 const execAsync = promisify(exec);
-
-const getYtdlpCommand = () => {
-  if (process.platform === "win32") {
-    return "C:\\Users\\mk107\\AppData\\Roaming\\Python\\Python311\\Scripts\\yt-dlp.exe";
-  }
-  // On Render/Linux, calling it as a python module is more robust
-  return "python3 -m yt_dlp";
-};
-
-const YTDLP = getYtdlpCommand();
 
 const SECRET_COOKIES = process.platform === "win32"
   ? "C:\\Users\\mk107\\Documents\\Song\\backend\\cookies.txt"
@@ -42,17 +34,23 @@ if (fs.existsSync(SECRET_COOKIES)) {
   }
 }
 
-const COOKIES = fs.existsSync(COOKIES_PATH) ? `--cookies "${COOKIES_PATH}"` : "";
+const COOKIES_ARG = fs.existsSync(COOKIES_PATH) ? COOKIES_PATH : null;
 
-const ytdlp = async (args) => {
+const ytdlp = async (url, flags = {}) => {
   try {
-    // If YTDLP is python3 -m yt_dlp, don't wrap in quotes
-    const cmd = YTDLP.includes(" ") ? `${YTDLP} ${COOKIES} ${args}` : `"${YTDLP}" ${COOKIES} ${args}`;
-    const { stdout } = await execAsync(cmd, { timeout: 60000 });
-    return stdout.trim();
+    const options = {
+      ...flags,
+      noWarnings: true,
+    };
+    if (COOKIES_ARG) options.cookies = COOKIES_ARG;
+    
+    const output = await ytdlpRunner(url, options);
+    // If output is an array of lines (common with --get-url), take the first one
+    if (Array.isArray(output)) return output[0]?.trim();
+    if (typeof output === "string") return output.trim();
+    return JSON.stringify(output);
   } catch (err) {
-    console.error("yt-dlp command failed:", err.message);
-    if (err.stderr) console.error("yt-dlp stderr:", err.stderr);
+    console.error("yt-dlp-exec failed:", err.message);
     throw err;
   }
 };
@@ -117,7 +115,10 @@ export const searchSongs = async (req, res) => {
     console.error("Search innertube failed, yt-dlp fallback:", err.message);
     try {
       const safeQuery = req.query.q.replace(/[^a-zA-Z0-9\s\-_.,!?']/g, "").trim();
-      const raw = await ytdlp(`"ytsearch10:${safeQuery}" --dump-json --flat-playlist --no-warnings`);
+      const raw = await ytdlp(`ytsearch10:${safeQuery}`, {
+        dumpJson: true,
+        flatPlaylist: true,
+      });
       res.json({ results: parseYtdlpLines(raw) });
     } catch { res.status(500).json({ error: "Search failed" }); }
   }
@@ -128,7 +129,7 @@ export const getSongDetails = async (req, res) => {
   try {
     const { videoId } = req.params;
     if (!videoId || !/^[a-zA-Z0-9_-]{11}$/.test(videoId)) return res.status(400).json({ error: "Invalid video ID" });
-    const raw = await ytdlp(`--dump-json --no-warnings "https://www.youtube.com/watch?v=${videoId}"`);
+    const raw = await ytdlp(`https://www.youtube.com/watch?v=${videoId}`, { dumpJson: true });
     const data = JSON.parse(raw);
     res.json({ id: data.id, title: data.title, artist: data.uploader || data.channel || "Unknown Artist", duration: data.duration, thumbnail: data.thumbnail });
   } catch (err) {
@@ -519,9 +520,10 @@ export const getStreamUrl = async (req, res) => {
     // yt-dlp --get-url returns the direct stream URL without downloading
     // bestaudio[ext=m4a] preferred — m4a plays natively on iOS/Android
     // bestaudio fallback for everything else
-    const url = await ytdlp(
-      `"https://www.youtube.com/watch?v=${videoId}" --get-url -f "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio" --no-warnings`
-    );
+    const url = await ytdlp(`https://www.youtube.com/watch?v=${videoId}`, {
+      getUrl: true,
+      format: "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio",
+    });
 
     if (!url || !url.startsWith("http")) {
       return res.status(404).json({ error: "Stream URL not found" });
