@@ -17,8 +17,23 @@ const SECRET_COOKIES = process.platform === "win32"
 
 const COOKIES_PATH = path.join(os.tmpdir(), "yt-cookies.txt");
 if (fs.existsSync(SECRET_COOKIES)) {
-  fs.copyFileSync(SECRET_COOKIES, COOKIES_PATH);
-  console.log("Cookies copied to:", COOKIES_PATH);
+  try {
+    let content = fs.readFileSync(SECRET_COOKIES, "utf8").trim();
+    // Auto-detect base64: usually starts with 'IyBOZXRz...'. 
+    // We check if it's a valid base64 and if the decoded result looks like Netscape format.
+    const looksLikeBase64 = /^[A-Za-z0-9+/=]+$/.test(content);
+    if (looksLikeBase64 && content.length > 50) {
+      const decoded = Buffer.from(content, "base64").toString("utf8");
+      if (decoded.includes("Netscape")) {
+        console.log("Detected base64 Netscape cookies, decoding...");
+        content = decoded;
+      }
+    }
+    fs.writeFileSync(COOKIES_PATH, content);
+    console.log("Cookies prepared at:", COOKIES_PATH);
+  } catch (err) {
+    console.error("Failed to prepare cookies:", err);
+  }
 }
 
 const COOKIES = fs.existsSync(COOKIES_PATH) ? `--cookies "${COOKIES_PATH}"` : "";
@@ -308,7 +323,7 @@ export const importSpotifyPlaylist = async (req, res) => {
           for (const [key, value] of Object.entries(apolloState)) {
             if (key.startsWith("Playlist:") && value.name) playlistName = value.name;
           }
-          
+
           // Look for track items in various structures
           for (const [key, value] of Object.entries(apolloState)) {
             if (value?.name && value?.artists && (key.startsWith("Track:") || key.startsWith("Episode:"))) {
@@ -325,7 +340,7 @@ export const importSpotifyPlaylist = async (req, res) => {
               if (artistNames) tracks.push({ name: value.name, artist: artistNames });
             }
           }
-          
+
           // Also try playlistTrack refs
           if (tracks.length === 0) {
             for (const [key, value] of Object.entries(apolloState)) {
@@ -362,7 +377,7 @@ export const importSpotifyPlaylist = async (req, res) => {
               }
             }
             if (tracks.length > 0) break;
-          } catch {}
+          } catch { }
         }
         console.log("Method 1b (embed JSON-LD):", tracks.length, "tracks");
       }
