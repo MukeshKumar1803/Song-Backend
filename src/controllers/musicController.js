@@ -36,6 +36,24 @@ if (fs.existsSync(SECRET_COOKIES)) {
 
 const COOKIES_ARG = fs.existsSync(COOKIES_PATH) ? COOKIES_PATH : null;
 
+// AUTO-DOWNLOAD SAFETY NET FOR RENDER
+if (process.platform !== "win32") {
+  const binaryPath = path.join(process.cwd(), "node_modules", "yt-dlp-exec", "bin", "yt-dlp");
+  if (!fs.existsSync(binaryPath)) {
+    console.log("yt-dlp binary missing, attempting auto-download...");
+    try {
+      const dir = path.dirname(binaryPath);
+      if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+      exec(`curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o "${binaryPath}" && chmod +x "${binaryPath}"`, (err) => {
+        if (err) console.error("Auto-download failed:", err);
+        else console.log("yt-dlp binary downloaded successfully to:", binaryPath);
+      });
+    } catch (err) {
+      console.error("Failed to setup auto-download:", err);
+    }
+  }
+}
+
 const ytdlp = async (url, flags = {}) => {
   try {
     const options = {
