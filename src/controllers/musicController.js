@@ -1,4 +1,4 @@
-import { exec } from "child_process";
+import { exec, execSync } from "child_process";
 import { promisify } from "util";
 import fs from "fs";
 import path from "path";
@@ -44,10 +44,9 @@ if (process.platform !== "win32") {
     try {
       const dir = path.dirname(binaryPath);
       if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-      exec(`curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o "${binaryPath}" && chmod +x "${binaryPath}"`, (err) => {
-        if (err) console.error("Auto-download failed:", err);
-        else console.log("yt-dlp binary downloaded successfully to:", binaryPath);
-      });
+      console.log("Downloading yt-dlp binary...");
+      execSync(`curl -L https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o "${binaryPath}" && chmod +x "${binaryPath}"`);
+      console.log("yt-dlp binary ready at:", binaryPath);
     } catch (err) {
       console.error("Failed to setup auto-download:", err);
     }
@@ -61,7 +60,7 @@ const ytdlp = async (url, flags = {}) => {
       noWarnings: true,
     };
     if (COOKIES_ARG) options.cookies = COOKIES_ARG;
-    
+
     const output = await ytdlpRunner(url, options);
     // If output is an array of lines (common with --get-url), take the first one
     if (Array.isArray(output)) return output[0]?.trim();
