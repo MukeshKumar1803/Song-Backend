@@ -39,8 +39,14 @@ if (fs.existsSync(SECRET_COOKIES)) {
 const COOKIES = fs.existsSync(COOKIES_PATH) ? `--cookies "${COOKIES_PATH}"` : "";
 
 const ytdlp = async (args) => {
-  const { stdout } = await execAsync(`"${YTDLP}" ${COOKIES} ${args}`, { timeout: 60000 });
-  return stdout.trim();
+  try {
+    const { stdout } = await execAsync(`"${YTDLP}" ${COOKIES} ${args}`, { timeout: 60000 });
+    return stdout.trim();
+  } catch (err) {
+    console.error("yt-dlp command failed:", err.message);
+    if (err.stderr) console.error("yt-dlp stderr:", err.stderr);
+    throw err;
+  }
 };
 
 const innertube = async (endpoint, body, timeout = 10000) => {
@@ -517,6 +523,6 @@ export const getStreamUrl = async (req, res) => {
     res.json({ url: url.trim(), videoId });
   } catch (err) {
     console.error("getStreamUrl error:", err.message);
-    res.status(500).json({ error: "Failed to get stream URL" });
+    res.status(500).json({ error: "Failed to get stream URL", details: err.message });
   }
 };
