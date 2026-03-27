@@ -325,213 +325,35 @@ export const importSpotifyPlaylist = async (req, res) => {
     const { url } = req.body;
     if (!url?.includes("spotify.com/playlist/")) return res.status(400).json({ error: "Invalid Spotify playlist URL" });
 
-    const playlistId = url.split("/playlist/")[1]?.split("?")[0]?.split("/")[0];
-    if (!playlistId) return res.status(400).json({ error: "Could not extract playlist ID" });
+    console.log("Fetching Spotify playlist:", url);
 
-    console.log("Fetching Spotify playlist:", playlistId);
-
-    const tracks = [];
-    let playlistName = "Spotify Import";
-
-    // Get playlist name from oEmbed (always works for public playlists)
-    try {
-      const oembedRes = await fetch(`https://open.spotify.com/oembed?url=https://open.spotify.com/playlist/${playlistId}`, {
-        signal: AbortSignal.timeout(8000),
-      });
-      const oembedData = await oembedRes.json();
-      if (oembedData.title) playlistName = oembedData.title;
-      console.log("oEmbed name:", playlistName);
-    } catch (e) { console.log("oEmbed failed:", e.message); }
-
-    // Method 1: Spotify embed page (lighter HTML, easier to parse)
-    try {
-      const embedRes = await fetch(`https://open.spotify.com/embed/playlist/${playlistId}`, {
-        headers: {
-          "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/122.0.0.0 Safari/537.36",
-          "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-          "Accept-Language": "en-US,en;q=0.9",
-        },
-        signal: AbortSignal.timeout(15000),
-      });
-      const embedHtml = await embedRes.text();
-      console.log("Embed page length:", embedHtml.length);
-
-      // Try to find __NEXT_DATA__ in embed page
-      const nextMatch = embedHtml.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
-      if (nextMatch) {
-        try {
-          const nextData = JSON.parse(nextMatch[1]);
-          // Navigate the Apollo state for track data
-          const apolloState = nextData?.props?.pageProps?.state?.data || nextData?.props?.pageProps?.apolloState?.data || {};
-          for (const [key, value] of Object.entries(apolloState)) {
-            if (key.startsWith("Playlist:") && value.name) playlistName = value.name;
-          }
-
-          // Look for track items in various structures
-          for (const [key, value] of Object.entries(apolloState)) {
-            if (value?.name && value?.artists && (key.startsWith("Track:") || key.startsWith("Episode:"))) {
-              const artistItems = value.artists?.items || value.artists || [];
-              const artistNames = artistItems
-                .map(a => {
-                  if (typeof a === 'string') return a;
-                  if (a?.profile?.name) return a.profile.name;
-                  if (a?.name) return a.name;
-                  if (a?.__ref) return apolloState[a.__ref]?.profile?.name || apolloState[a.__ref]?.name;
-                  return null;
-                })
-                .filter(Boolean).join(", ");
-              if (artistNames) tracks.push({ name: value.name, artist: artistNames });
-            }
-          }
-
-          // Also try playlistTrack refs
-          if (tracks.length === 0) {
-            for (const [key, value] of Object.entries(apolloState)) {
-              if (key.startsWith("PlaylistTrack:") || key.startsWith("PlaylistItemTrack:")) {
-                const trackRef = value?.itemV2?.__ref || value?.track?.__ref || value?.item?.__ref;
-                if (trackRef) {
-                  const track = apolloState[trackRef];
-                  if (track?.name) {
-                    const artistItems = track.artists?.items || track.artists || [];
-                    const artistNames = artistItems
-                      .map(a => a?.profile?.name || a?.name || (a?.__ref ? (apolloState[a.__ref]?.profile?.name || apolloState[a.__ref]?.name) : null))
-                      .filter(Boolean).join(", ");
-                    if (artistNames) tracks.push({ name: track.name, artist: artistNames });
-                    else tracks.push({ name: track.name, artist: "Unknown" });
-                  }
-                }
-              }
-            }
-          }
-          console.log("Method 1 (embed __NEXT_DATA__):", tracks.length, "tracks");
-        } catch (e) { console.log("Method 1 parse failed:", e.message); }
-      }
-
-      // Try JSON-LD from embed page
-      if (tracks.length === 0) {
-        for (const match of embedHtml.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)) {
-          try {
-            const jsonLd = JSON.parse(match[1]);
-            if (jsonLd.name) playlistName = jsonLd.name;
-            if (jsonLd.track) {
-              for (const t of jsonLd.track) {
-                const artist = Array.isArray(t.byArtist) ? t.byArtist.map(a => a.name).join(", ") : t.byArtist?.name || "";
-                if (t.name && artist) tracks.push({ name: t.name, artist });
-              }
-            }
-            if (tracks.length > 0) break;
-          } catch { }
-        }
-        console.log("Method 1b (embed JSON-LD):", tracks.length, "tracks");
-      }
-    } catch (e) { console.log("Method 1 embed failed:", e.message); }
-
-    // Method 2: Main playlist page
-    if (tracks.length === 0) {
-      try {
-        const pageRes = await fetch(`https://open.spotify.com/playlist/${playlistId}`, {
-          headers: {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/122.0.0.0 Safari/537.36",
-            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            "Accept-Language": "en-US,en;q=0.9",
-            "Cache-Control": "no-cache",
-          },
-          signal: AbortSignal.timeout(20000),
-        });
-        const html = await pageRes.text();
-        console.log("Spotify page length:", html.length);
-
-        // __NEXT_DATA__
-        const nextDataMatch = html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
-        if (nextDataMatch) {
-          try {
-            const nextData = JSON.parse(nextDataMatch[1]);
-            const apolloState = nextData?.props?.pageProps?.apolloState?.data || nextData?.props?.pageProps?.state?.data || {};
-            for (const [key, value] of Object.entries(apolloState)) {
-              if (key.startsWith("Playlist:") && value.name) playlistName = value.name;
-              if ((key.startsWith("Track:") || key.startsWith("PlaylistTrack:")) && (value.name || value.itemV2)) {
-                if (value.name && value.artists) {
-                  const artistItems = value.artists?.items || [];
-                  const artistNames = artistItems
-                    .map(a => apolloState[a?.__ref]?.profile?.name || apolloState[a?.__ref]?.name || a?.name)
-                    .filter(Boolean).join(", ");
-                  if (artistNames) tracks.push({ name: value.name, artist: artistNames });
-                } else if (value.itemV2?.__ref) {
-                  const track = apolloState[value.itemV2.__ref];
-                  if (track?.name) {
-                    const artistItems = track.artists?.items || [];
-                    const artistNames = artistItems
-                      .map(a => apolloState[a?.__ref]?.profile?.name || apolloState[a?.__ref]?.name || a?.name)
-                      .filter(Boolean).join(", ");
-                    if (artistNames) tracks.push({ name: track.name, artist: artistNames });
-                  }
-                }
-              }
-            }
-            console.log("Method 2a (__NEXT_DATA__):", tracks.length, "tracks");
-          } catch (e) { console.log("Method 2a failed:", e.message); }
-        }
-
-        // JSON-LD
-        if (tracks.length === 0) {
-          for (const match of html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)) {
-            try {
-              const jsonLd = JSON.parse(match[1]);
-              if (jsonLd.name) playlistName = jsonLd.name;
-              if (jsonLd.track) {
-                for (const t of jsonLd.track) {
-                  const artist = Array.isArray(t.byArtist) ? t.byArtist.map(a => a.name).join(", ") : t.byArtist?.name || "";
-                  if (t.name && artist) tracks.push({ name: t.name, artist });
-                }
-              }
-              console.log("Method 2b (JSON-LD):", tracks.length, "tracks");
-              if (tracks.length > 0) break;
-            } catch (e) { console.log("Method 2b failed:", e.message); }
-          }
-        }
-
-        // Meta tags fallback — extract title patterns from meta content
-        if (tracks.length === 0) {
-          const metaTitle = html.match(/<meta property="og:title"\s+content="([^"]+)"/);
-          if (metaTitle) playlistName = metaTitle[1];
-
-          // Try to extract track titles from meta description
-          const metaDesc = html.match(/<meta[^>]+name="description"[^>]+content="([^"]+)"/);
-          if (metaDesc) {
-            const desc = metaDesc[1];
-            // Spotify descriptions often list: "Song1 · Artist1, Song2 · Artist2"
-            const parts = desc.split(/[,;]/).map(p => p.trim()).filter(Boolean);
-            for (const part of parts) {
-              const songArtist = part.split(/\s*[·–—-]\s*/);
-              if (songArtist.length >= 2) {
-                tracks.push({ name: songArtist[0].trim(), artist: songArtist.slice(1).join(", ").trim() });
-              }
-            }
-            console.log("Method 2c (meta tags):", tracks.length, "tracks");
-          }
-        }
-      } catch (e) { console.log("Method 2 page failed:", e.message); }
+    // Get playlist metadata and tracks using spotify-url-info
+    const data = await getData(url);
+    if (!data || data.type !== "playlist") {
+      return res.status(400).json({ error: "Could not parse Spotify playlist. Make sure it is public." });
     }
 
-    if (tracks.length === 0) return res.status(400).json({ error: "Could not parse Spotify playlist. Make sure the playlist is public. Spotify has restricted scraping — you may need to manually search for these songs." });
+    const playlistName = data.name || "Spotify Import";
+    const tracksRaw = await getTracks(url);
 
-    // Match on YouTube
-    const matched = [], failed = [];
-    for (const track of tracks.slice(0, 50)) {
-      try {
-        const data = await innertube("search", { query: `${track.name} ${track.artist}`, params: "EgIQAQ%3D%3D" }, 8000);
-        const contents = data?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer?.contents?.[0]?.itemSectionRenderer?.contents || [];
-        const top = contents.find(i => i.videoRenderer)?.videoRenderer;
-        if (top?.videoId) {
-          const durationText = top.lengthText?.simpleText || "0:00";
-          const parts = durationText.split(":").map(Number);
-          const duration = parts.length === 2 ? parts[0] * 60 + parts[1] : parts[0] * 3600 + parts[1] * 60 + (parts[2] || 0);
-          matched.push({ id: top.videoId, title: top.title?.runs?.[0]?.text || track.name, artist: track.artist, duration, thumbnail: `https://img.youtube.com/vi/${top.videoId}/hqdefault.jpg` });
-        } else failed.push(track.name);
-      } catch { failed.push(track.name); }
+    if (!tracksRaw || tracksRaw.length === 0) {
+      return res.status(400).json({ error: "Playlist has no tracks or is private." });
     }
 
-    res.json({ playlistName, totalTracks: tracks.length, matched, failed, matchedCount: matched.length, failedCount: failed.length });
+    // Format tracks for the frontend to match against Saavn
+    const matched = tracksRaw.map(t => {
+      const artistNames = t.artists ? t.artists.map(a => a.name).join(", ") : "Unknown Artist";
+      return { title: t.name, artist: artistNames };
+    });
+
+    res.json({ 
+      playlistName, 
+      totalTracks: matched.length, 
+      matched, 
+      failed: [], 
+      matchedCount: matched.length, 
+      failedCount: 0 
+    });
   } catch (err) {
     console.error("Spotify import error:", err);
     res.status(500).json({ error: "Import failed: " + err.message });
