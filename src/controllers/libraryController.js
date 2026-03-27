@@ -22,16 +22,16 @@ export const getLikedSongs = async (req, res) => {
 // POST /api/library/liked
 export const likeSong = async (req, res) => {
   try {
-    const { yt_video_id, title, artist, thumbnail_url, duration_seconds } = req.body;
+    const { saavn_id, title, artist, thumbnail_url, duration_seconds } = req.body;
 
     const { error } = await supabaseAdmin.from("liked_songs").upsert({
       user_id: req.user.id,
-      yt_video_id,
+      saavn_id,
       title,
       artist,
       thumbnail_url,
       duration_seconds,
-    }, { onConflict: "user_id,yt_video_id" });
+    }, { onConflict: "user_id,saavn_id" });
 
     if (error) throw error;
     res.json({ message: "Song liked!" });
@@ -41,15 +41,15 @@ export const likeSong = async (req, res) => {
   }
 };
 
-// DELETE /api/library/liked/:videoId
+// DELETE /api/library/liked/:songId
 export const unlikeSong = async (req, res) => {
   try {
-    const { videoId } = req.params;
+    const { songId } = req.params;
     const { error } = await supabaseAdmin
       .from("liked_songs")
       .delete()
       .eq("user_id", req.user.id)
-      .eq("yt_video_id", videoId);
+      .eq("saavn_id", songId);
 
     if (error) throw error;
     res.json({ message: "Song unliked!" });
@@ -59,15 +59,15 @@ export const unlikeSong = async (req, res) => {
   }
 };
 
-// GET /api/library/liked/:videoId — check if a song is liked
+// GET /api/library/liked/:songId — check if a song is liked
 export const isLiked = async (req, res) => {
   try {
-    const { videoId } = req.params;
+    const { songId } = req.params;
     const { data } = await supabaseAdmin
       .from("liked_songs")
       .select("id")
       .eq("user_id", req.user.id)
-      .eq("yt_video_id", videoId)
+      .eq("saavn_id", songId)
       .single();
 
     res.json({ liked: !!data });
@@ -162,7 +162,7 @@ export const getPlaylistSongs = async (req, res) => {
 export const addSongToPlaylist = async (req, res) => {
   try {
     const { id } = req.params;
-    const { yt_video_id, title, artist, thumbnail_url, duration_seconds } = req.body;
+    const { saavn_id, title, artist, thumbnail_url, duration_seconds } = req.body;
 
     // Limit to 500 songs per playlist
     const { count } = await supabaseAdmin
@@ -176,7 +176,7 @@ export const addSongToPlaylist = async (req, res) => {
 
     const { error } = await supabaseAdmin.from("playlist_songs").insert({
       playlist_id: id,
-      yt_video_id,
+      saavn_id,
       title,
       artist,
       thumbnail_url,
@@ -191,15 +191,15 @@ export const addSongToPlaylist = async (req, res) => {
   }
 };
 
-// DELETE /api/library/playlists/:id/songs/:videoId
+// DELETE /api/library/playlists/:id/songs/:songId
 export const removeSongFromPlaylist = async (req, res) => {
   try {
-    const { id, videoId } = req.params;
+    const { id, songId } = req.params;
     const { error } = await supabaseAdmin
       .from("playlist_songs")
       .delete()
       .eq("playlist_id", id)
-      .eq("yt_video_id", videoId);
+      .eq("saavn_id", songId);
 
     if (error) throw error;
     res.json({ message: "Song removed from playlist!" });
@@ -213,11 +213,11 @@ export const removeSongFromPlaylist = async (req, res) => {
 // POST /api/library/history
 export const addToHistory = async (req, res) => {
   try {
-    const { yt_video_id, title, artist, thumbnail_url } = req.body;
+    const { saavn_id, title, artist, thumbnail_url } = req.body;
 
     await supabaseAdmin.from("listening_history").insert({
       user_id: req.user.id,
-      yt_video_id,
+      saavn_id,
       title,
       artist,
       thumbnail_url,

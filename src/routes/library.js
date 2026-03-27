@@ -14,8 +14,8 @@ router.use(requireAuth);
 // Liked songs
 router.get("/liked", getLikedSongs);
 router.post("/liked", likeSong);
-router.delete("/liked/:videoId", unlikeSong);
-router.get("/liked/:videoId", isLiked);
+router.delete("/liked/:songId", unlikeSong);
+router.get("/liked/:songId", isLiked);
 
 // Playlists
 router.get("/playlists", getPlaylists);
@@ -23,7 +23,7 @@ router.post("/playlists", createPlaylist);
 router.delete("/playlists/:id", deletePlaylist);
 router.get("/playlists/:id/songs", getPlaylistSongs);
 router.post("/playlists/:id/songs", addSongToPlaylist);
-router.delete("/playlists/:id/songs/:videoId", removeSongFromPlaylist);
+router.delete("/playlists/:id/songs/:songId", removeSongFromPlaylist);
 
 // History
 router.post("/history", addToHistory);
