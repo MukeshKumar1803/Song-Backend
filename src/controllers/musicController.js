@@ -5,6 +5,9 @@ import path from "path";
 import os from "os";
 import fetch from "node-fetch";
 
+import spotifyUrlInfo from "spotify-url-info";
+const { getTracks, getData } = spotifyUrlInfo(fetch);
+
 import ytdlpRunner from "yt-dlp-exec";
 
 const execAsync = promisify(exec);
