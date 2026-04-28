@@ -4,7 +4,6 @@ import helmet from "helmet";
 import dotenv from "dotenv";
 import { apiLimiter } from "./middleware/rateLimiter.js";
 import authRoutes from "./routes/auth.js";
-import musicRoutes from "./routes/music.js";
 import libraryRoutes from "./routes/library.js";
 import saavnRoutes from "./routes/saavn.js";
 
@@ -36,7 +35,6 @@ app.use("/api", apiLimiter);
 
 // ── Routes ────────────────────────────────────────────────────
 app.use("/api/auth", authRoutes);
-app.use("/api/music", musicRoutes);
 app.use("/api/library", libraryRoutes);
 app.use("/api/saavn", saavnRoutes);
 

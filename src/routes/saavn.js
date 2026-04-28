@@ -5,6 +5,7 @@ import {
   getSong, getSuggestions,
   searchSongs, searchArtists, searchPlaylists,
   getPlaylist, getArtistSongs,
+  importSpotifyPlaylist,
 } from "../controllers/saavnController.js";
 
 const router = Router();
@@ -18,5 +19,7 @@ router.get("/search/artists", searchArtists);
 router.get("/search/playlists", searchPlaylists);
 router.get("/playlists/:id", getPlaylist);
 router.get("/artists/:id/songs", getArtistSongs);
+router.post("/import-spotify", importSpotifyPlaylist);
 
 export default router;
+
