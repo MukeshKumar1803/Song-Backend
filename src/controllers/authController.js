@@ -110,17 +110,20 @@ export const refresh = async (req, res) => {
     }
 
     const { data, error } = await supabase.auth.refreshSession({ refresh_token });
-    if (error) return res.status(401).json({ error: "Invalid refresh token" });
+    if (error) {
+      console.error("Refresh failed:", error.status, error.code, error.message);
+      return res.status(401).json({ error: error.message, code: error.code });
+    }
 
     res.json({
       access_token: data.session.access_token,
       refresh_token: data.session.refresh_token,
     });
   } catch (err) {
+    console.error("Refresh handler crash:", err);
     res.status(500).json({ error: "Internal server error" });
   }
 };
-
 // GET /api/auth/me — returns current user profile
 export const me = async (req, res) => {
   try {
