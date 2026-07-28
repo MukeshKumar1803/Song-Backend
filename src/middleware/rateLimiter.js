@@ -18,6 +18,15 @@ export const authLimiter = rateLimit({
   legacyHeaders: false,
 });
 
+// Moderate limit for token refresh (more lenient than auth)
+export const refreshLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 30,
+  message: { error: "Too many refresh attempts, please try again later." },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
 // Limit for music/yt-dlp requests
 export const musicLimiter = rateLimit({
   windowMs: 1 * 60 * 1000,
