@@ -14,7 +14,54 @@ app.set("trust proxy", 1);
 const PORT = process.env.PORT || 3001;
 
 // ── Security Headers ─────────────────────────────────────────
-app.use(helmet());
+// Enforce HTTPS in production (Render sets X-Forwarded-Proto)
+app.use((req, res, next) => {
+  if (
+    process.env.NODE_ENV === "production" &&
+    req.headers["x-forwarded-proto"] !== "https"
+  ) {
+    return res.redirect(301, `https://${req.headers.host}${req.url}`);
+  }
+  next();
+});
+
+app.use(
+  helmet({
+    // HSTS – tell browsers to always use HTTPS for 2 years
+    hsts: {
+      maxAge: 63072000,        // 2 years in seconds
+      includeSubDomains: true,
+      preload: true,
+    },
+    // Clickjacking protection
+    frameguard: { action: "deny" },
+    // Prevent MIME-type sniffing
+    noSniff: true,
+    // Privacy-safe referrer
+    referrerPolicy: { policy: "strict-origin-when-cross-origin" },
+    // Disable outdated XSS header (per OWASP recommendation)
+    xssFilter: false,
+    // Content-Security-Policy for the API (no HTML pages served here)
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"],
+        frameAncestors: ["'none'"],
+        baseUri: ["'self'"],
+        formAction: ["'self'"],
+      },
+    },
+  })
+);
+
+// ── Permissions-Policy (not covered by Helmet) ────────────────
+app.use((req, res, next) => {
+  res.setHeader(
+    "Permissions-Policy",
+    "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"
+  );
+  next();
+});
+
 
 // ── CORS ─────────────────────────────────────────────────────
 app.use(cors({
