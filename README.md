@@ -1,176 +1,140 @@
-# GrooveBox — Backend
+# Song — Backend API
 
-REST API server for the GrooveBox music player. Built with **Node.js + Express**, backed by **Supabase** for auth and data persistence, and **JioSaavn** as the music source.
+> REST API server powering the **[Song Frontend](https://github.com/MukeshKumar1803/Song-Frontend)** music streaming PWA. Built with Node.js, Express, and Supabase (Auth + PostgreSQL with Row Level Security), featuring a hardened upstream JioSaavn proxy and Spotify playlist parser.
 
-> ⚠️ **Educational project.** This backend is for personal/learning use only and is not intended for commercial deployment.
+[![Node.js](https://img.shields.io/badge/Node.js-ESM-339933?style=flat-square&logo=node.js&logoColor=white)](https://nodejs.org/)
+[![Express](https://img.shields.io/badge/Express-4-000000?style=flat-square&logo=express&logoColor=white)](https://expressjs.com/)
+[![Supabase](https://img.shields.io/badge/Supabase-Auth_%26_Postgres-3ECF8E?style=flat-square&logo=supabase&logoColor=white)](https://supabase.com/)
+[![Zod](https://img.shields.io/badge/Zod-Validation-3E67B1?style=flat-square)](https://zod.dev/)
+
+> **Frontend Repository:** Looking for the React 19 PWA client? View it at **[MukeshKumar1803/Song-Frontend](https://github.com/MukeshKumar1803/Song-Frontend)**.
+
+---
+
+## Architecture & Security Highlights
+
+- **Authenticated Upstream Proxy** (`src/controllers/saavnController.js`) — Keeps `SAAVN_URL` strictly server-side behind `requireAuth` and per-minute rate limiting instead of exposing upstream music API endpoints in client bundles.
+- **Hardened HTTP & Transport Security** (`src/index.js`) — Configured with Helmet (2-year HSTS preload, strict `Content-Security-Policy`, `frameguard: deny`, `noSniff`, `strict-origin-when-cross-origin` referrer policy), explicit `Permissions-Policy`, production HTTPS redirect (`trust proxy`), `10kb` JSON payload limit, and an explicit CORS allowlist.
+- **Tiered Rate Limiting** (`src/middleware/rateLimiter.js`) — Applies separate `express-rate-limit` policies for global API traffic, brute-force auth endpoints, token refresh, and music search/proxy routes.
+- **Schema Validation & Database RLS** (`src/middleware/validate.js`, `supabase_setup.sql`) — Validates auth inputs with Zod and enforces PostgreSQL Row Level Security alongside an automatic `handle_new_user` trigger that provisions user profiles on signup.
+- **Spotify Playlist Metadata Extraction** (`POST /api/saavn/import-spotify`) — Parses public Spotify playlist URLs via `spotify-url-info` and returns normalized track/artist pairs for concurrent client-side matching.
 
 ---
 
 ## Tech Stack
 
 | Layer | Technology |
-|---|---|
-| Runtime | Node.js (ESM) |
-| Framework | Express 4 |
-| Database & Auth | Supabase (PostgreSQL + Auth) |
-| Music API | JioSaavn (self-hosted instance via `SAAVN_URL`) |
-| Spotify Import | `spotify-url-info` — extracts track metadata from public playlists |
-| Validation | Zod |
-| Security | Helmet · CORS · express-rate-limit |
-| Dev server | Nodemon |
+| --- | --- |
+| **Runtime** | Node.js (ESM) |
+| **Framework** | Express 4 |
+| **Database & Auth** | Supabase (PostgreSQL + JWT Auth + RLS) |
+| **Validation** | Zod |
+| **Security** | Helmet, CORS, `express-rate-limit` |
+| **Music & Import** | Upstream JioSaavn API (`SAAVN_URL`), `spotify-url-info`, `node-fetch` |
+| **Dev Tooling** | Nodemon, dotenv |
 
 ---
 
 ## Project Structure
 
-```
+```text
 backend/
 ├── src/
-│   ├── index.js                  # Entry point — Express app, middleware, route mounting
+│   ├── index.js                  # Express app, security headers, CORS, rate limiters & routes
 │   ├── config/
-│   │   └── supabase.js           # Supabase client + admin client
+│   │   └── supabase.js           # Supabase public & admin (service-key) clients
 │   ├── controllers/
 │   │   ├── authController.js     # signup, login, logout, refresh, me
-│   │   ├── libraryController.js  # liked songs, playlists, history
-│   │   └── saavnController.js    # Saavn proxy + Spotify import
+│   │   ├── libraryController.js  # liked songs, playlists, listening history
+│   │   └── saavnController.js    # authenticated Saavn proxy & Spotify playlist parser
 │   ├── middleware/
-│   │   ├── auth.js               # requireAuth — JWT verification via Supabase
-│   │   ├── rateLimiter.js        # apiLimiter, authLimiter, musicLimiter
-│   │   └── validate.js           # Zod schema validation middleware
+│   │   ├── auth.js               # requireAuth — Supabase JWT verification
+│   │   ├── rateLimiter.js        # apiLimiter, authLimiter, refreshLimiter, musicLimiter
+│   │   └── validate.js           # Zod request-body validation middleware & schemas
 │   └── routes/
 │       ├── auth.js               # /api/auth/*
 │       ├── library.js            # /api/library/*
 │       └── saavn.js              # /api/saavn/*
-├── supabase_setup.sql            # Full DB schema + RLS policies
-├── package.json
-└── .env                          # Environment variables (not committed)
+├── supabase_setup.sql            # PostgreSQL tables, RLS policies & signup trigger
+└── package.json
 ```
 
 ---
 
 ## API Reference
 
-All routes are prefixed with `/api`. Protected routes require an `Authorization: Bearer <access_token>` header.
+All API routes are mounted under `/api` and covered by the global rate limiter. Protected endpoints require an `Authorization: Bearer <access_token>` header.
+
+### Health
+
+| Method | Path | Auth | Description |
+| --- | --- | --- | --- |
+| `GET` | `/health` | No | Returns `{ status: "ok", timestamp }` |
 
 ### Auth — `/api/auth`
 
-| Method | Path | Auth | Description |
-|---|---|---|---|
-| `POST` | `/signup` | ✗ | Create a new account (email, password, username) |
-| `POST` | `/login` | ✗ | Sign in — returns `access_token` + `refresh_token` |
-| `POST` | `/refresh` | ✗ | Exchange a refresh token for new tokens |
-| `POST` | `/logout` | ✓ | Invalidate the current session |
-| `GET` | `/me` | ✓ | Return the authenticated user's profile |
-
-**Rate limit:** 10 requests / 15 min per IP on all auth routes (brute-force protection).
-
----
+| Method | Path | Auth | Limiter | Description |
+| --- | --- | --- | --- | --- |
+| `POST` | `/signup` | No | `authLimiter` | Create account (`email`, `password`, `username`), validated by Zod |
+| `POST` | `/login` | No | `authLimiter` | Sign in and return `access_token` + `refresh_token` |
+| `POST` | `/refresh` | No | `refreshLimiter` | Exchange a `refresh_token` for fresh tokens |
+| `POST` | `/logout` | Yes | `apiLimiter` | Invalidate the current user session |
+| `GET` | `/me` | Yes | `apiLimiter` | Return the authenticated user profile |
 
 ### Library — `/api/library`
 
-All library routes require authentication.
-
-#### Liked Songs
+All library routes require authentication (`requireAuth`).
 
 | Method | Path | Description |
-|---|---|---|
-| `GET` | `/liked` | Get all liked songs for the current user |
-| `POST` | `/liked` | Like a song (`saavn_id`, `title`, `artist`, `thumbnail_url`, `duration_seconds`) |
-| `DELETE` | `/liked/:songId` | Unlike a song |
-| `GET` | `/liked/:songId` | Check if a specific song is liked → `{ liked: bool }` |
-
-#### Playlists
-
-| Method | Path | Description |
-|---|---|---|
-| `GET` | `/playlists` | Get all playlists (with song count) |
-| `POST` | `/playlists` | Create a playlist (`name`, `description`) — max 50 per user |
-| `DELETE` | `/playlists/:id` | Delete a playlist |
-| `GET` | `/playlists/:id/songs` | Get songs in a playlist (ordered by position) |
-| `POST` | `/playlists/:id/songs` | Add a song to a playlist — max 500 songs |
+| --- | --- | --- |
+| `GET` | `/liked` | Fetch all liked songs for the current user |
+| `POST` | `/liked` | Upsert a liked song (`saavn_id`, `title`, `artist`, `thumbnail_url`, `duration_seconds`) |
+| `DELETE` | `/liked/:songId` | Remove a song from liked songs |
+| `GET` | `/liked/:songId` | Check if a song is liked (`{ liked: boolean }`) |
+| `GET` | `/playlists` | List all user playlists |
+| `POST` | `/playlists` | Create a playlist (`name`, `description`) — capped at 50 per user |
+| `DELETE` | `/playlists/:id` | Delete a user-owned playlist |
+| `GET` | `/playlists/:id/songs` | Fetch playlist tracks ordered by `position` |
+| `POST` | `/playlists/:id/songs` | Add a song to a playlist — capped at 500 songs per playlist |
 | `DELETE` | `/playlists/:id/songs/:songId` | Remove a song from a playlist |
+| `POST` | `/history` | Record played song — automatically trims history to the latest 100 entries |
+| `GET` | `/history` | Fetch the 50 most recent played songs |
 
-#### History
+### Saavn & Import — `/api/saavn`
 
-| Method | Path | Description |
-|---|---|---|
-| `POST` | `/history` | Record a played song — auto-trims to last 100 entries |
-| `GET` | `/history` | Get the last 50 played songs |
-
----
-
-### Saavn — `/api/saavn`
-
-All Saavn routes require authentication and are subject to the music rate limiter (30 req / min).
-
-#### Songs
+All routes require authentication (`requireAuth`) and `musicLimiter`.
 
 | Method | Path | Description |
-|---|---|---|
-| `GET` | `/songs/:id` | Get full song details by Saavn song ID |
-| `GET` | `/songs/:id/suggestions` | Get song suggestions (`?limit=`, `?stationId=`) |
-
-#### Search
-
-| Method | Path | Description |
-|---|---|---|
+| --- | --- | --- |
+| `GET` | `/songs/:id` | Fetch full song details by Saavn ID |
+| `GET` | `/songs/:id/suggestions` | Fetch related songs (`?limit=`, `?stationId=`) |
 | `GET` | `/search/songs` | Search songs (`?query=`, `?limit=`) |
 | `GET` | `/search/artists` | Search artists (`?query=`, `?limit=`) |
 | `GET` | `/search/playlists` | Search playlists (`?query=`, `?limit=`) |
-
-#### Playlists & Artists
-
-| Method | Path | Description |
-|---|---|---|
-| `GET` | `/playlists/:id` | Get a Saavn playlist by ID |
-| `GET` | `/artists/:id/songs` | Get songs by a Saavn artist (`?limit=`) |
-
-#### Spotify Import
-
-| Method | Path | Description |
-|---|---|---|
-| `POST` | `/import-spotify` | Extracts track names & artists from a public Spotify playlist URL. The frontend then matches each track to Saavn independently. Body: `{ url }` |
+| `GET` | `/playlists/:id` | Fetch a Saavn playlist by ID |
+| `GET` | `/artists/:id/songs` | Fetch an artist's songs (`?limit=`) |
+| `POST` | `/import-spotify` | Parse track titles and artists from a public Spotify playlist `{ url }` |
 
 ---
 
-## Middleware
+## Rate Limiting & Middleware
 
-### `requireAuth`
-Reads the `Authorization: Bearer <token>` header and verifies it with Supabase. Attaches `req.user` and `req.token` for downstream handlers. Returns `401` if the token is missing, invalid, or expired.
-
-### Rate Limiters
-Three tiers, all using `express-rate-limit`:
-
-| Limiter | Window | Max Requests | Applied To |
-|---|---|---|---|
-| `apiLimiter` | 15 min | 200 | All `/api/*` routes globally |
-| `authLimiter` | 15 min | 10 | Auth routes (signup, login, refresh) |
+| Limiter | Window | Max Requests | Scope |
+| --- | --- | --- | --- |
+| `apiLimiter` | 15 min | 200 | All `/api/*` routes |
+| `authLimiter` | 15 min | 10 | `/api/auth/signup`, `/api/auth/login` |
+| `refreshLimiter` | 15 min | 30 | `/api/auth/refresh` |
 | `musicLimiter` | 1 min | 30 | All `/api/saavn/*` routes |
 
-### `validate(schema)`
-Zod-powered body validation. Sanitises and type-checks request bodies before they reach controllers. Schemas defined for `signup` and `login`.
-
 ---
 
-## Database Schema (Supabase / PostgreSQL)
+## Database Setup (Supabase)
 
-Run `supabase_setup.sql` in your Supabase SQL editor to create all tables, enable RLS, and install triggers.
+Run `supabase_setup.sql` in the Supabase SQL Editor to provision:
 
-### Tables
-
-| Table | Description |
-|---|---|
-| `profiles` | One row per user — `id` (FK → `auth.users`), `username`, `email`, `avatar_url` |
-| `playlists` | User-created playlists — `user_id`, `name`, `description`, `is_public` |
-| `playlist_songs` | Songs inside playlists — `saavn_id`, `title`, `artist`, `position` |
-| `liked_songs` | Liked songs per user — unique on `(user_id, saavn_id)` |
-| `listening_history` | Play history per user — capped at 100 rows |
-
-### Row Level Security (RLS)
-RLS is enabled on all tables. Each user can only read and write their own rows. Public playlists (`is_public = true`) are additionally readable by everyone.
-
-### Auto-profile Trigger
-A `handle_new_user` PostgreSQL trigger fires on `auth.users` insert and automatically creates a matching row in `profiles` using the `username` from signup metadata.
+- **Tables:** `profiles`, `playlists`, `playlist_songs`, `liked_songs`, `listening_history`
+- **Row Level Security (RLS):** Enabled across all tables so users can only manage their own data (public playlists remain readable when `is_public = true`)
+- **Trigger:** `on_auth_user_created` (`handle_new_user()`) automatically inserts a profile row when a new user signs up
 
 ---
 
@@ -182,54 +146,50 @@ Create a `.env` file in the backend root:
 # Supabase
 SUPABASE_URL=https://your-project.supabase.co
 SUPABASE_ANON_KEY=your-anon-key
-SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
+SUPABASE_SERVICE_KEY=your-service-role-key
 
-# JioSaavn self-hosted API instance URL
-SAAVN_URL=https://your-saavn-instance.com
+# Upstream JioSaavn API URL (kept server-side only)
+SAAVN_URL=https://your-saavn-instance.example.com
 
-# Server port (optional, defaults to 3001)
+# Server configuration
 PORT=3001
+NODE_ENV=development
 ```
 
-> `SUPABASE_SERVICE_ROLE_KEY` is used only server-side (admin client) for operations that bypass RLS. It is never exposed to the client.
+> `SUPABASE_SERVICE_KEY` is only used server-side by the admin client and must never be exposed to browsers.
 
 ---
 
 ## Running Locally
 
 ```bash
-# Install dependencies
+# 1. Clone the repository
+git clone https://github.com/MukeshKumar1803/Song-Backend.git
+cd Song-Backend
+
+# 2. Install dependencies
 npm install
 
-# Start dev server with hot reload
+# 3. Start development server with hot reload (http://localhost:3001)
 npm run dev
 
-# Start production server
+# Or run in production mode
 npm start
 ```
 
-The server starts on `http://localhost:3001` by default.
+### CORS & Deployment
 
-### Health Check
-
-```
-GET /health
-→ { "status": "ok", "timestamp": "..." }
-```
+`src/index.js` allows credentialed requests from `http://localhost:5173` and `https://song-frontend.pages.dev` (`GET`, `POST`, `PUT`, `DELETE`, `PATCH`). In production (`NODE_ENV=production`), requests with `x-forwarded-proto !== "https"` are redirected to HTTPS (`301`), making it ready for Render or similar PaaS hosts.
 
 ---
 
-## CORS
+## Related Repositories
 
-Allowed origins are explicitly whitelisted in `index.js`:
-
-- `http://localhost:5173` (local frontend dev)
-- `https://song-frontend.pages.dev` (production frontend)
-
-Credentials are enabled. Methods allowed: `GET`, `POST`, `PUT`, `DELETE`, `PATCH`.
+- **Frontend PWA:** [github.com/MukeshKumar1803/Song-Frontend](https://github.com/MukeshKumar1803/Song-Frontend)
+- **Backend API (this repo):** [github.com/MukeshKumar1803/Song-Backend](https://github.com/MukeshKumar1803/Song-Backend)
 
 ---
 
-## Deployment
+## Disclaimer
 
-The backend is designed to deploy on **Render** (free tier). Set all environment variables in the Render dashboard under *Environment*. The start command is `node src/index.js`.
+This project is built **strictly for educational purposes** as a personal learning exercise in API security, authentication flows, and database design. It is not intended for commercial use or distribution.
